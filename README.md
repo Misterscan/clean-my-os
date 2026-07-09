@@ -7,6 +7,7 @@
   <img src="https://raw.githubusercontent.com/Misterscan/clean-my-os/refs/heads/main/assets/badge_lang.svg" alt="Language" height="20">
   <img src="https://raw.githubusercontent.com/Misterscan/clean-my-os/refs/heads/main/assets/badge_status.svg" alt="Build Status" height="20">
   <img src="https://raw.githubusercontent.com/Misterscan/clean-my-os/refs/heads/main/assets/badge_license.svg" alt="License" height="20">
+  <img src="https://raw.githubusercontent.com/Misterscan/clean-my-os/refs/heads/main/assets/badge_version.svg" alt="Version" height="20">
 </p>
 
 <p align="center">
