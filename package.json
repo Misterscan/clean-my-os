@@ -1,6 +1,6 @@
 {
   "name": "clean-my-os",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "A cross-platform system scanner, optimizer, and cleaner.",
   "bin": {
     "cleanmyos": "bin/cli.js"
@@ -16,27 +16,28 @@
   "license": "MIT",
   "author": "Misterscan",
   "scripts": {
-    "start": "node node_modules/@misterscan/sesi/bin/sesi.js -l main.sesi",
-    "help": "node node_modules/@misterscan/sesi/bin/sesi.js -l main.sesi help",
-    "clean": "node node_modules/@misterscan/sesi/bin/sesi.js -l main.sesi clean",
-    "clean:force": "node node_modules/@misterscan/sesi/bin/sesi.js -l main.sesi clean -y",
-    "clean:verbose": "node node_modules/@misterscan/sesi/bin/sesi.js -l main.sesi clean --verbose",
-    "clean:dry": "node node_modules/@misterscan/sesi/bin/sesi.js -l main.sesi clean --dry-run",
-    "clean:dry:verbose": "node node_modules/@misterscan/sesi/bin/sesi.js -l main.sesi clean --dry-run --verbose",
-    "status": "node node_modules/@misterscan/sesi/bin/sesi.js -l main.sesi status",
-    "optimize": "node node_modules/@misterscan/sesi/bin/sesi.js -l main.sesi optimize",
-    "optimize:verbose": "node node_modules/@misterscan/sesi/bin/sesi.js -l main.sesi optimize --verbose",
-    "optimize:dry": "node node_modules/@misterscan/sesi/bin/sesi.js -l main.sesi optimize --dry-run",
-    "optimize:dry:verbose": "node node_modules/@misterscan/sesi/bin/sesi.js -l main.sesi optimize --dry-run --verbose",
-    "analyze": "node node_modules/@misterscan/sesi/bin/sesi.js -l main.sesi analyze",
-    "uninstall": "node node_modules/@misterscan/sesi/bin/sesi.js -l main.sesi uninstall",
-    "purge": "node node_modules/@misterscan/sesi/bin/sesi.js -l main.sesi purge",
+    "start": "node node_modules/@misterscan/sesi/bin/sesi.js --cli -l main.sesi",
+    "help": "node node_modules/@misterscan/sesi/bin/sesi.js --cli -l main.sesi help",
+    "clean": "node node_modules/@misterscan/sesi/bin/sesi.js --cli -l main.sesi clean",
+    "clean:force": "node node_modules/@misterscan/sesi/bin/sesi.js --cli -l main.sesi clean -y",
+    "clean:verbose": "node node_modules/@misterscan/sesi/bin/sesi.js --cli -l main.sesi clean --verbose",
+    "clean:dry": "node node_modules/@misterscan/sesi/bin/sesi.js --cli -l main.sesi clean --dry-run",
+    "clean:dry:verbose": "node node_modules/@misterscan/sesi/bin/sesi.js --cli -l main.sesi clean --dry-run --verbose",
+    "status": "node node_modules/@misterscan/sesi/bin/sesi.js --cli -l main.sesi status",
+    "optimize": "node node_modules/@misterscan/sesi/bin/sesi.js --cli -l main.sesi optimize",
+    "optimize:verbose": "node node_modules/@misterscan/sesi/bin/sesi.js --cli -l main.sesi optimize --verbose",
+    "optimize:dry": "node node_modules/@misterscan/sesi/bin/sesi.js --cli -l main.sesi optimize --dry-run",
+    "optimize:dry:verbose": "node node_modules/@misterscan/sesi/bin/sesi.js --cli -l main.sesi optimize --dry-run --verbose",
+    "analyze": "node node_modules/@misterscan/sesi/bin/sesi.js --cli -l main.sesi analyze",
+    "uninstall": "node node_modules/@misterscan/sesi/bin/sesi.js --cli -l main.sesi uninstall",
+    "purge": "node node_modules/@misterscan/sesi/bin/sesi.js --cli -l main.sesi purge",
     "eval": "node node_modules/@misterscan/sesi/bin/sesi.js -e",
     "sesi:help": "node node_modules/@misterscan/sesi/bin/sesi.js -h",
     "lint": "node node_modules/@misterscan/sesi/bin/sesi.js bin/lint.sesi"
   },
   "dependencies": {
-    "@misterscan/sesi": "1.5.9"
+    "blessed": "0.1.81",
+    "@misterscan/sesi": "1.6.2"
   },
   "allowScripts": {
     "fsevents@2.3.2": true,

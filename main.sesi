@@ -13,6 +13,7 @@
 
 allow "std/time" in with {sleep, now, format}
 allow "std/math" in with {floor}
+allow "helpers/safe" in with Safe
 
 let verbose = false
 
@@ -34,30 +35,7 @@ export fn get_platform() -> str {
 // 2. Color and Terminal Definitions
 // ==========================================
 
-let ESC = ""
-try {
-  let platform = get_platform()
-  if platform == "win32" {
-    ESC = trim(exec("powershell -Command \"[char]27\""))
-  } else {
-    ESC = trim(exec("printf \"\\033\""))
-  }
-} catch (e) {
-  // Fallback to empty if exec fails or is restricted
-}
-
-let C_CYAN = ESC + "[1;36m"
-let C_MAGENTA = ESC + "[1;35m"
-let C_YELLOW = ESC + "[1;33m"
-let C_GREEN = ESC + "[1;32m"
-let C_RED = ESC + "[1;31m"
-let C_BLUE = ESC + "[1;34m"
-let C_GRAY = ESC + "[1;30m"
-let C_BOLD = ESC + "[1m"
-let C_RESET = ESC + "[0m"
-
-let CLS = ESC + "[2J" + ESC + "[H"
-let HOME_POS = ESC + "[H"
+allow "std/terminal" in with Term
 
 // ==========================================
 // 3. Helper Functions
@@ -102,7 +80,7 @@ fn get_path_size(path: str) -> num {
       let cmd = "powershell -Command \"if (Test-Path '" + path + "') { (Get-ChildItem -Path '" + path + "' -Recurse -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum } else { Write-Output 0 }\""
       let output = trim(exec(cmd))
       if verbose {
-        print C_GRAY "[VERBOSE] Size output: " output C_RESET
+        print Term.color("[VERBOSE] Size output:", "yellow") Term.color(output, "yellow")
       }
       if len(output) > 0 && output != "0" {
         let bytes = num(output)
@@ -113,7 +91,7 @@ fn get_path_size(path: str) -> num {
       let cmd = "du -sk \"" + path + "\" 2>/dev/null || true"
       let output = trim(exec(cmd))
       if verbose {
-        print C_GRAY "[VERBOSE] Size output: " output C_RESET
+        print Term.color("[VERBOSE] Size output:", "yellow") Term.color(output, "yellow")
       }
       if len(output) > 0 {
         let parts = split(output, "	")
@@ -124,7 +102,7 @@ fn get_path_size(path: str) -> num {
     }
   } catch (err) {
     if verbose {
-      print C_RED "[VERBOSE] Error checking size: " err C_RESET
+      print Term.color("[VERBOSE] Error checking size:", "red") Term.color(err, "red")
     }
   }
   return 0
@@ -142,7 +120,7 @@ fn empty_directory(path: str) {
     }
   } catch (err) {
     if verbose {
-      print C_RED "[VERBOSE] Clean error: " err C_RESET
+      print Term.color("[VERBOSE] Clean error:", "red") Term.color(err, "red")
     }
   }
 }
@@ -178,7 +156,7 @@ fn list_directory_contents(path: str) -> array {
     }
   } catch (e) {
     if verbose {
-      print C_RED "[VERBOSE] Error listing contents: " e C_RESET
+      print Term.color("[VERBOSE] Error listing contents:", "red") e
     }
   }
   return items
@@ -187,18 +165,24 @@ fn list_directory_contents(path: str) -> array {
 export fn format_size(kb: num) -> str {
   if kb < 1024 {
     let s = str(kb) + " KB"
-    return s
+    return Term.color(s, "green")
   }
   let mb = kb / 1024
   if mb < 1024 {
     let roundedMb = floor(mb * 100) / 100
     let s = str(roundedMb) + " MB"
-    return s
+    if mb < 100 {
+      return Term.color(s, "green")
+    } else if mb < 500 {
+      return Term.color(s, "yellow")
+    } else {
+      return Term.color(s, "red")
+    }
   }
   let gb = mb / 1024
   let roundedGb = floor(gb * 100) / 100
   let s = str(roundedGb) + " GB"
-  return s
+  return Term.color(s, "red")
 }
 
 export fn split_words(s: str) -> array {
@@ -232,7 +216,7 @@ fn load_whitelist(home: str) -> array {
   let whitelist_file = config_dir + "/whitelist.txt"
   try {
     make_dir(config_dir)
-    let content = read_file(whitelist_file)
+    let content = Safe.readFile(whitelist_file)
     let lines = split(content, "\n")
     for line in lines {
       let t = trim(line)
@@ -262,7 +246,7 @@ fn load_whitelist(home: str) -> array {
       default_wl = default_wl + "# ── ADD YOUR OWN BELOW ───────────────────────────────────────────\n"
       default_wl = default_wl + "#\n"
       default_wl = default_wl + "# Example: " + home + "/Library/Caches/my_important_app\n"
-      write_file(whitelist_file, default_wl)
+      Safe.writeFile(whitelist_file, default_wl)
     } catch (err) {}
   }
   return whitelist
@@ -276,9 +260,9 @@ fn save_whitelist(home: str, whitelist: array) {
     content = content + item + "\n"
   }
   try {
-    write_file(whitelist_file, content)
+    Safe.writeFile(whitelist_file, content)
   } catch (e) {
-    print "Failed to save whitelist:" e
+    print Term.color("Failed to save whitelist:", "red") e
   }
 }
 
@@ -301,12 +285,12 @@ fn save_scan_history(home: str, total_kb: num, cleaned_targets: array) {
     let entry = "[" + ts + "] Cleaned " + total_str + " | Targets: " + names + "\n"
     let existing = ""
     try {
-      existing = read_file(history_file)
+      existing = Safe.readFile(history_file)
     } catch (e) {}
-    write_file(history_file, existing + entry)
+    Safe.writeFile(history_file, existing + entry)
   } catch (e) {
     if verbose {
-      print C_RED "[VERBOSE] Failed to save history:" e C_RESET
+      print Term.color("[VERBOSE] Failed to save history:", "red") e
     }
   }
 }
@@ -406,10 +390,10 @@ fn run_clean_flow(cmdDryRun: bool, is_cli: bool, force: bool) {
     ]
   }
   
-  print C_CYAN "====================================================" C_RESET
-  print "          " C_MAGENTA "🔍 DEEP SYSTEM SCAN & CLEANUP" C_RESET
-  print C_CYAN "====================================================" C_RESET
-  print C_YELLOW "Scanning system targets..." C_RESET
+  print Term.color("====================================================", "cyan")
+  print "          " Term.color("🔍 DEEP SYSTEM SCAN & CLEANUP", "magenta")
+  print Term.color("====================================================", "cyan")
+  print Term.color("Scanning system targets...", "yellow")
   print ""
   
   let total_kb = 0
@@ -421,7 +405,7 @@ fn run_clean_flow(cmdDryRun: bool, is_cli: bool, force: bool) {
     let type = target["type"]
     
     if is_whitelisted(path, whitelist) {
-      print "  " C_GRAY "[Whitelisted]" C_RESET name "-> Protected"
+      print "  " Term.color("[Whitelisted]", "white") name "-> Protected"
     } else {
       print "  Scanning:" name "..."
       let kb = get_path_size(path)
@@ -433,9 +417,9 @@ fn run_clean_flow(cmdDryRun: bool, is_cli: bool, force: bool) {
   }
   
   print ""
-  print C_GREEN "=== SCAN COMPLETE ===" C_RESET
+  print Term.color("=== SCAN COMPLETE ===", "green")
   let formatted_total = format_size(total_kb)
-  print C_BOLD "Total reclaimable space:" C_RESET " " C_RED formatted_total C_RESET
+  print Term.color("Total reclaimable space:", "bold") Term.color(formatted_total, "red")
   print ""
   
   if len(scanned_targets) == 0 {
@@ -444,19 +428,19 @@ fn run_clean_flow(cmdDryRun: bool, is_cli: bool, force: bool) {
     return
   }
   
-  print C_BLUE "Junk breakdown:" C_RESET
+  print Term.color("Junk breakdown:", "blue")
   for t in scanned_targets {
     let size_str = format_size(t["kb"])
     print "  •" t["name"] ":" size_str
     if verbose {
       let sub_items = list_directory_contents(t["path"])
       if len(sub_items) > 0 {
-        print C_GRAY "    [Verbose] Contents of" t["name"] ":" C_RESET
+        print "    [Verbose] Contents of" Term.color(t["name"], "yellow") ":"
         for item in sub_items {
-          print C_GRAY "      -" item C_RESET
+          print "      -" Term.color(item, "yellow")
         }
       } else {
-        print C_GRAY "    [Verbose] Contents of" t["name"] ": (Empty or inaccessible)" C_RESET
+        print "    [Verbose] Contents of" t["name"] ": (Empty or inaccessible)"
       }
     }
   }
@@ -464,14 +448,14 @@ fn run_clean_flow(cmdDryRun: bool, is_cli: bool, force: bool) {
   
   // #6 Selective clean mode — only in interactive sessions
   if !is_cli && !force && len(scanned_targets) > 1 {
-    print C_YELLOW "Select targets to clean (comma-separated numbers, or 'all'):" C_RESET
+    print Term.color("Select targets to clean (comma-separated numbers, or 'all'):", "yellow")
     let idx = 1
     for t in scanned_targets {
       let size_str = format_size(t["kb"])
       print "  " idx "." t["name"] "(" size_str ")"
       idx = idx + 1
     }
-    print C_CYAN "  Choice (default 'all'):" C_RESET
+    print Term.color("  Choice (default 'all'):", "cyan")
     let sel_input = trim(input(""))
     if len(sel_input) > 0 && sel_input != "all" {
       let sel_parts = split(sel_input, ",")
@@ -490,7 +474,7 @@ fn run_clean_flow(cmdDryRun: bool, is_cli: bool, force: bool) {
         }
         total_kb = new_total
         formatted_total = format_size(total_kb)
-        print C_GREEN "Selected" len(scanned_targets) "target(s) —" formatted_total "reclaimable." C_RESET
+        print Term.color("Selected", "green") Term.color(len(scanned_targets), "cyan") Term.color("target(s) —" formatted_total "reclaimable.", "green")
         print ""
       }
     }
@@ -506,26 +490,26 @@ fn run_clean_flow(cmdDryRun: bool, is_cli: bool, force: bool) {
   }
   
   if is_dry {
-    print C_YELLOW "[Dry Run Mode] No files were deleted." C_RESET
+    print Term.color("[Dry Run Mode] No files were deleted.", "yellow")
     print ""
   } else {
     let confirm = "n"
     if force {
       confirm = "y"
     } else {
-      print C_RED "⚠️  Are you sure you want to delete these files? (y/n):" C_RESET
+      print Term.color("⚠️  Are you sure you want to delete these files? (y/n):", "red")
       confirm = input("")
     }
     
     if confirm == "y" || confirm == "Y" {
       print ""
-      print C_YELLOW "🧹 Cleaning files..." C_RESET
+      print Term.color("🧹 Cleaning files...", "yellow")
       for t in scanned_targets {
         print "  Cleaning" t["name"] "..."
         empty_directory(t["path"])
       }
       print ""
-      print "🎉 " C_GREEN "Cleanup finished! Reclaimed" formatted_total "of disk space." C_RESET
+      print "🎉 " Term.color("Cleanup finished! Reclaimed", "green") Term.color(formatted_total, "cyan") Term.color("of disk space.", "green")
       save_scan_history(home, total_kb, scanned_targets)
       print ""
     } else {
@@ -536,12 +520,12 @@ fn run_clean_flow(cmdDryRun: bool, is_cli: bool, force: bool) {
 }
 
 fn run_optimize_flow(cmdDryRun: bool) {
-  print C_CYAN "====================================================" C_RESET
-  print "             " C_MAGENTA "🚀 SYSTEM OPTIMIZER SUITE" C_RESET
-  print C_CYAN "====================================================" C_RESET
+  print Term.color("====================================================", "cyan")
+  print "             " Term.color("🚀 SYSTEM OPTIMIZER SUITE", "magenta")
+  print Term.color("====================================================", "cyan")
   
   if cmdDryRun {
-    print C_YELLOW "[Dry Run Mode] No system changes will be made." C_RESET
+    print Term.color("[Dry Run Mode] No system changes will be made.", "yellow")
     print ""
   }
   
@@ -554,115 +538,115 @@ fn run_optimize_flow(cmdDryRun: bool) {
   }
   
   print ""
-  print C_YELLOW "Running optimizations..." C_RESET
+  print Term.color("Running optimizations...", "yellow")
   let platform = get_platform()
   
   if platform == "win32" {
     // 1. Flush DNS
     print "  • Flushing DNS caches..."
     if cmdDryRun {
-      print "    " C_GRAY "[Dry Run] Would run: ipconfig /flushdns" C_RESET
+      print "    " Term.color("[Dry Run] Would run: ipconfig /flushdns", "white")
     } else {
       try {
         exec("ipconfig /flushdns")
-        print "    " C_GREEN "✓ DNS Cache Flushed" C_RESET
+        print "    " Term.color("✓ DNS Cache Flushed", "green")
       } catch (e) {
-        print "    " C_RED "✗ Failed to flush DNS" C_RESET
+        print "    " Term.color("✗ Failed to flush DNS", "red")
       }
     }
     
     // 2. Clear Font Cache
     print "  • Restarting Font Cache service..."
     if cmdDryRun {
-      print "    " C_GRAY "[Dry Run] Would run: Stop-Service FontCache → clear .dat → Start-Service FontCache" C_RESET
+      print "    " Term.color("[Dry Run] Would run: Stop-Service FontCache → clear .dat → Start-Service FontCache", "white")
     } else {
       try {
         exec("powershell -Command \"Stop-Service -Name FontCache -Force; Remove-Item -Path 'C:\\Windows\\ServiceProfiles\\LocalService\\AppData\\Local\\FontCache\\*.dat' -Force -ErrorAction SilentlyContinue; Start-Service -Name FontCache\"")
-        print "    " C_GREEN "✓ Font cache cleaned & restarted" C_RESET
+        print "    " Term.color("✓ Font cache cleaned & restarted", "green")
       } catch (e) {
-        print "    " C_RED "✗ Failed to rebuild font cache (requires Administrator rights)" C_RESET
+        print "    " Term.color("✗ Failed to rebuild font cache (requires Administrator rights)", "red")
       }
     }
     
     // 3. Restart Explorer
     print "  • Restarting Windows Explorer shell..."
     if cmdDryRun {
-      print "    " C_GRAY "[Dry Run] Would run: taskkill /f /im explorer.exe && start explorer.exe" C_RESET
+      print "    " Term.color("[Dry Run] Would run: taskkill /f /im explorer.exe && start explorer.exe", "white")
     } else {
       try {
         exec("taskkill /f /im explorer.exe && start explorer.exe")
-        print "    " C_GREEN "✓ Explorer shell restarted" C_RESET
+        print "    " Term.color("✓ Explorer shell restarted", "green")
       } catch (e) {
-        print "    " C_RED "✗ Failed to reload Explorer" C_RESET
+        print "    " Term.color("✗ Failed to reload Explorer", "red")
       }
     }
   } else {
     // 1. Flush DNS
     print "  • Flushing DNS caches..."
     if cmdDryRun {
-      print "    " C_GRAY "[Dry Run] Would run: dscacheutil -flushcache; killall -HUP mDNSResponder" C_RESET
+      print "    " Term.color("[Dry Run] Would run: dscacheutil -flushcache; killall -HUP mDNSResponder", "white")
     } else {
       try {
         exec("dscacheutil -flushcache; killall -HUP mDNSResponder 2>/dev/null || true")
-        print "    " C_GREEN "✓ DNS Cache Flushed" C_RESET
+        print "    " Term.color("✓ DNS Cache Flushed", "green")
       } catch (e) {
-        print "    " C_RED "✗ Failed to flush DNS" C_RESET
+        print "    " Term.color("✗ Failed to flush DNS", "red")
       }
     }
     
     // 2. Rebuild LaunchServices Database
     print "  • Rebuilding LaunchServices database (fixes association issues)..."
     if cmdDryRun {
-      print "    " C_GRAY "[Dry Run] Would run: lsregister -kill -r -domain local -domain system -domain user" C_RESET
+      print "    " Term.color("[Dry Run] Would run: lsregister -kill -r -domain local -domain system -domain user", "white")
     } else {
       try {
         exec("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -kill -r -domain local -domain system -domain user 2>/dev/null || true")
-        print "    " C_GREEN "✓ LaunchServices rebuilt" C_RESET
+        print "    " Term.color("✓ LaunchServices rebuilt", "green")
       } catch (e) {
-        print "    " C_RED "✗ Failed to rebuild LaunchServices" C_RESET
+        print "    " Term.color("✗ Failed to rebuild LaunchServices", "red")
       }
     }
     
     // 3. Purge inactive RAM
     print "  • Purging inactive memory..."
     if cmdDryRun {
-      print "    " C_GRAY "[Dry Run] Would run: purge" C_RESET
+      print "    " Term.color("[Dry Run] Would run: purge", "white")
     } else {
       try {
         exec("purge 2>/dev/null || true")
-        print "    " C_GREEN "✓ RAM compressed/purged" C_RESET
+        print "    " Term.color("✓ RAM compressed/purged", "green")
       } catch (e) {
-        print "    " C_RED "✗ Memory purge failed (may require sudo)" C_RESET
+        print "    " Term.color("✗ Memory purge failed (may require sudo)", "red")
       }
     }
     
     // 4. Reload Finder & Dock
     print "  • Restarting system UI (Finder & Dock)..."
     if cmdDryRun {
-      print "    " C_GRAY "[Dry Run] Would run: killall Finder && killall Dock" C_RESET
+      print "    " Term.color("[Dry Run] Would run: killall Finder && killall Dock", "white")
     } else {
       try {
         exec("killall Finder && killall Dock 2>/dev/null || true")
-        print "    " C_GREEN "✓ UI refreshed successfully" C_RESET
+        print "    " Term.color("✓ UI refreshed successfully", "green")
       } catch (e) {
-        print "    " C_RED "✗ Failed to reload system processes" C_RESET
+        print "    " Term.color("✗ Failed to reload system processes", "red")
       }
     }
   }
   
   print ""
   if cmdDryRun {
-    print "🔍 " C_YELLOW "[Dry Run] Optimization preview complete. No changes made." C_RESET
+    print "🔍 " Term.color("[Dry Run] Optimization preview complete. No changes made.", "yellow")
   } else {
-    print "🎉 " C_GREEN "System optimization complete!" C_RESET
+    print "🎉 " Term.color("System optimization complete!", "green")
   }
   print ""
 }
 
 fn run_status_flow() {
-  print CLS
-  print C_CYAN "====================================================" C_RESET
-  print "         " C_MAGENTA "📊 SYSTEM PERFORMANCE DASHBOARD" C_RESET
+  Term.clear()
+  print Term.color("====================================================", "cyan")
+  print "         " Term.color("📊 SYSTEM PERFORMANCE DASHBOARD", "magenta")
   
   let platform = get_platform()
   
@@ -670,13 +654,13 @@ fn run_status_flow() {
     try {
       // Clear current content
       let display_cycle = cycle + 1
-      print HOME_POS
-      print C_CYAN "====================================================" C_RESET
-      print "         " C_MAGENTA "📊 SYSTEM PERFORMANCE DASHBOARD" C_RESET
+      Term.cursor(1, 1)
+      print Term.color("====================================================", "cyan")
+      print "         " Term.color("📊 SYSTEM PERFORMANCE DASHBOARD", "magenta")
       print "               (Cycle" display_cycle "of 15)"
       print "             (Monitoring in real-time)"
       print "               (Press Ctrl+C to exit)"
-      print C_CYAN "====================================================" C_RESET
+      print Term.color("====================================================", "cyan")
       
       if platform == "win32" {
         // Windows Status queries
@@ -688,7 +672,7 @@ fn run_status_flow() {
           active_cpu = num(cpu_out)
         } catch (e) {}
         let cpu_bar = make_bar(active_cpu)
-        print C_BOLD "CPU Load:" C_RESET "   [" cpu_bar "]" active_cpu "%"
+        print Term.color("CPU Load:", "bold") "   [" cpu_bar "]" active_cpu "%"
         
         // 2. RAM
         let mem_pct = 0.0
@@ -711,7 +695,7 @@ fn run_status_flow() {
         } catch (e) {}
         let mem_bar = make_bar(mem_pct)
         let rounded_mem = floor(mem_pct * 10) / 10
-        print C_BOLD "RAM Usage:" C_RESET "  [" mem_bar "]" rounded_mem "% (" used_mem_formatted "/" total_mem_formatted ")"
+        print Term.color("RAM Usage:", "bold") "  [" mem_bar "]" rounded_mem "% (" used_mem_formatted "/" total_mem_formatted ")"
         
         // 3. Disk
         let disk_pct = 0.0
@@ -735,7 +719,7 @@ fn run_status_flow() {
         } catch (e) {}
         let disk_bar = make_bar(disk_pct)
         let rounded_disk = floor(disk_pct * 10) / 10
-        print C_BOLD "Disk Space:" C_RESET " [" disk_bar "]" rounded_disk "% (" disk_used_formatted "used," disk_free_formatted "free)"
+        print Term.color("Disk Space:", "bold") " [" disk_bar "]" rounded_disk "% (" disk_used_formatted "used," disk_free_formatted "free)"
         
         // 4. Battery
         let has_battery = false
@@ -760,9 +744,9 @@ fn run_status_flow() {
         
         if has_battery {
           let batt_bar = make_bar(batt_pct)
-          print C_BOLD "Battery:" C_RESET "    [" batt_bar "]" batt_pct "% (" batt_status ")"
+          print Term.color("Battery:", "bold") "    [" batt_bar "]" batt_pct "% (" batt_status ")"
         } else {
-          print C_BOLD "Power:" C_RESET "      AC Power Connected (No Battery)"
+          print Term.color("Power:", "bold") "      AC Power Connected (No Battery)"
         }
         
         // 5. Uptime
@@ -770,8 +754,8 @@ fn run_status_flow() {
         try {
           uptime_str = trim(exec("powershell -Command \"$u = Get-CimInstance Win32_OperatingSystem; $w = (Get-Date) - $u.LastBootUpTime; Write-Output \\\"$($w.Days) days, $($w.Hours) hours, $($w.Minutes) minutes\\\"\""))
         } catch (e) {}
-        print C_BOLD "Uptime:" C_RESET "     " uptime_str
-        print C_CYAN "====================================================" C_RESET
+        print Term.color("Uptime:", "bold") "     " uptime_str
+        print Term.color("====================================================", "cyan")
         
       } else {
         // macOS Status queries
@@ -808,7 +792,7 @@ fn run_status_flow() {
         
         let cpu_bar = make_bar(active_cpu)
         let rounded_cpu = floor(active_cpu * 10) / 10
-        print C_BOLD "CPU Load:" C_RESET "   [" cpu_bar "]" rounded_cpu "%"
+        print Term.color("CPU Load:", "bold") "   [" cpu_bar "]" rounded_cpu "%"
         
         // 2. RAM
         let mem_line = ""
@@ -851,7 +835,7 @@ fn run_status_flow() {
         
         let mem_bar = make_bar(mem_pct)
         let rounded_mem = floor(mem_pct * 10) / 10
-        print C_BOLD "RAM Usage:" C_RESET "  [" mem_bar "]" rounded_mem "% (" used_mem_formatted "/" total_mem_formatted ")"
+        print Term.color("RAM Usage:", "bold") "  [" mem_bar "]" rounded_mem "% (" used_mem_formatted "/" total_mem_formatted ")"
         
         // 3. Disk
         let df_out = ""
@@ -867,7 +851,7 @@ fn run_status_flow() {
         let disk_pct = num(swap(disk_pct_str, "%", ""))
         let disk_bar = make_bar(disk_pct)
         
-        print C_BOLD "Disk Space:" C_RESET " [" disk_bar "]" disk_pct "% (" disk_used "used," disk_avail "free," disk_total "total)"
+        print Term.color("Disk Space:", "bold") " [" disk_bar "]" disk_pct "% (" disk_used "used," disk_avail "free," disk_total "total)"
         
         // 4. Battery
         let batt_out = ""
@@ -897,9 +881,9 @@ fn run_status_flow() {
         
         if has_battery {
           let batt_bar = make_bar(batt_pct)
-          print C_BOLD "Battery:" C_RESET "    [" batt_bar "]" batt_pct "% (" batt_status ")"
+          print Term.color("Battery:", "bold") "    [" batt_bar "]" batt_pct "% (" batt_status ")"
         } else {
-          print C_BOLD "Power:" C_RESET "      AC Power Connected (No Battery)"
+          print Term.color("Power:", "bold") "      AC Power Connected (No Battery)"
         }
         
         // 5. Uptime
@@ -907,8 +891,8 @@ fn run_status_flow() {
         try {
           uptime_out = trim(exec("uptime"))
         } catch (e) {}
-        print C_BOLD "Uptime:" C_RESET "     " uptime_out
-        print C_CYAN "====================================================" C_RESET
+        print Term.color("Uptime:", "bold") "     " uptime_out
+        print Term.color("====================================================", "cyan")
       }
       
     } catch (e) {
@@ -925,9 +909,9 @@ fn run_status_flow() {
 
 fn run_analyze_flow() {
   let home = get_home_dir()
-  print C_CYAN "====================================================" C_RESET
-  print "            " C_MAGENTA "📂 DISK SPACE ANALYZER" C_RESET
-  print C_CYAN "====================================================" C_RESET
+  print Term.color("====================================================", "cyan")
+  print "            " Term.color("📂 DISK SPACE ANALYZER", "magenta")
+  print Term.color("====================================================", "cyan")
   
   print "Enter directory path to analyze (default is home):"
   let path_to_scan = input("")
@@ -937,13 +921,13 @@ fn run_analyze_flow() {
   }
   
   if !path_exists(path) {
-    print C_RED "Error: Path does not exist:" C_RESET path
+    print Term.color("Error: Path does not exist:", "red") path
     print ""
     return
   }
   
   print ""
-  print C_YELLOW "Scanning directory (this may take a few seconds)..." C_RESET
+  print Term.color("Scanning directory (this may take a few seconds)...", "yellow")
   print ""
   
   let platform = get_platform()
@@ -958,10 +942,10 @@ fn run_analyze_flow() {
     }
     
     let lines = split(du_out, "\n")
-    print C_GREEN "Top largest items in:" C_RESET path
-    print C_CYAN "----------------------------------------------------" C_RESET
-    print C_BOLD "  SIZE       NAME" C_RESET
-    print C_CYAN "----------------------------------------------------" C_RESET
+    print Term.color("Top largest items in:", "green") path
+    print Term.color("----------------------------------------------------", "cyan")
+    print Term.color("  SIZE       NAME", "bold")
+    print Term.color("----------------------------------------------------", "cyan")
     
     let count = 0
     for line in lines {
@@ -992,18 +976,18 @@ fn run_analyze_flow() {
     if count == 0 {
       print "  No files found in directory."
     }
-    print C_CYAN "----------------------------------------------------" C_RESET
+    print Term.color("----------------------------------------------------", "cyan")
     print ""
   } catch (e) {
-    print C_RED "Failed to analyze directory:" C_RESET e
+    print Term.color("Failed to analyze directory:", "red") e
     print ""
   }
 }
 
 fn run_uninstall_flow() {
-  print C_CYAN "====================================================" C_RESET
-  print "            " C_MAGENTA "🗑️  SMART APPLICATION UNINSTALLER" C_RESET
-  print C_CYAN "====================================================" C_RESET
+  print Term.color("====================================================", "cyan")
+  print "            " Term.color("🗑️  SMART APPLICATION UNINSTALLER", "magenta")
+  print Term.color("====================================================", "cyan")
   
   print "Enter Application Name (e.g. Spotify, Slack, Chrome):"
   let app_name = input("")
@@ -1016,7 +1000,7 @@ fn run_uninstall_flow() {
   }
   
   print ""
-  print C_YELLOW "🔍 Searching for application and leftovers..." C_RESET
+  print Term.color("🔍 Searching for application and leftovers...", "yellow")
   
   let home = get_home_dir()
   let platform = get_platform()
@@ -1090,8 +1074,8 @@ fn run_uninstall_flow() {
   }
   
   print ""
-  print C_GREEN "Found" len(results) "related files:" C_RESET
-  print C_CYAN "----------------------------------------------------" C_RESET
+  print Term.color("Found", "green") Term.color(len(results), "cyan") Term.color("related files:", "green")
+  print Term.color("----------------------------------------------------", "cyan")
   
   let total_kb = 0
   let sized_results = []
@@ -1109,16 +1093,16 @@ fn run_uninstall_flow() {
     print " " padded_size path
   }
   
-  print C_CYAN "----------------------------------------------------" C_RESET
+  print Term.color("----------------------------------------------------", "cyan")
   let total_formatted = format_size(total_kb)
-  print C_BOLD "Total size of leftovers:" C_RESET " " C_RED total_formatted C_RESET
+  print Term.color("Total size of leftovers:", "bold") Term.color(total_formatted, "red")
   print ""
   
-  print C_RED "⚠️  Are you sure you want to permanently delete all these files? (y/n):" C_RESET
+  print Term.color("⚠️  Are you sure you want to permanently delete all these files? (y/n):", "red")
   let confirm = input("")
   if confirm == "y" || confirm == "Y" {
     print ""
-    print C_YELLOW "Removing files..." C_RESET
+    print Term.color("Removing files...", "yellow")
     for item in sized_results {
       print "  Deleting" item["path"] "..."
       try {
@@ -1126,7 +1110,7 @@ fn run_uninstall_flow() {
       } catch (err) {}
     }
     print ""
-    print "🎉 " C_GREEN "Uninstall complete! Reclaimed" total_formatted "of space." C_RESET
+    print "🎉 " Term.color("Uninstall complete! Reclaimed", "green") Term.color(total_formatted, "cyan") Term.color("of disk space.", "green")
     print ""
   } else {
     print "Uninstall cancelled."
@@ -1135,9 +1119,9 @@ fn run_uninstall_flow() {
 }
 
 fn run_purge_flow() {
-  print C_CYAN "====================================================" C_RESET
-  print "            " C_MAGENTA "🚀 PROJECT BUILD ARTIFACT PURGER" C_RESET
-  print C_CYAN "====================================================" C_RESET
+  print Term.color("====================================================", "cyan")
+  print "            " Term.color("🚀 PROJECT BUILD ARTIFACT PURGER", "magenta")
+  print Term.color("====================================================", "cyan")
   
   print "Enter project directory path to scan (default is current folder):"
   let input_path = input("")
@@ -1147,13 +1131,13 @@ fn run_purge_flow() {
   }
   
   if !path_exists(path) {
-    print C_RED "Error: Path does not exist:" C_RESET path
+    print Term.color("Error: Path does not exist:", "red") path
     print ""
     return
   }
   
   print ""
-  print C_YELLOW "Scanning for build artifacts (node_modules, dist, build, target, .next, .nuxt)..." C_RESET
+  print Term.color("Scanning for build artifacts (node_modules, dist, build, target, .next, .nuxt)...", "yellow")
   print "This may take a moment..."
   print ""
   
@@ -1168,7 +1152,7 @@ fn run_purge_flow() {
       out = trim(exec(cmd))
     }
   } catch (e) {
-    print C_RED "Error scanning:" C_RESET e
+    print Term.color("Error scanning:", "red") e
     print ""
     return
   }
@@ -1188,7 +1172,7 @@ fn run_purge_flow() {
     return
   }
   
-  print C_GREEN "Found" len(found) "build artifacts:" C_RESET
+  print Term.color("Found", "green") Term.color(len(found), "cyan") Term.color("build artifacts:", "green")
   let sized_found = []
   let total_kb = 0
   let idx = 1
@@ -1206,9 +1190,9 @@ fn run_purge_flow() {
     idx = idx + 1
   }
   
-  print C_CYAN "----------------------------------------------------" C_RESET
+  print Term.color("----------------------------------------------------", "cyan")
   let total_formatted = format_size(total_kb)
-  print C_BOLD "Total reclaimable space:" C_RESET " " C_RED total_formatted C_RESET
+  print Term.color("Total reclaimable space:", "bold") Term.color(total_formatted, "red")
   print ""
   
   print "Select artifacts to delete (comma-separated numbers, or 'all', default 'all'):"
@@ -1239,11 +1223,11 @@ fn run_purge_flow() {
   }
   let target_formatted = format_size(target_kb)
   
-  print C_RED "⚠️  Are you sure you want to permanently delete these" len(targets_to_delete) "items (" target_formatted ")? (y/n):" C_RESET
+  print Term.color("⚠️  Are you sure you want to permanently delete these", "red") Term.color(len(targets_to_delete), "yellow") Term.color("items (", "red") Term.color(target_formatted, "cyan") Term.color(")? (y/n):", "red")
   let confirm = input("")
   if confirm == "y" || confirm == "Y" {
     print ""
-    print C_YELLOW "Purging artifacts..." C_RESET
+    print Term.color("Purging artifacts...", "yellow")
     for item in targets_to_delete {
       print "  Deleting" item["path"] "..."
       try {
@@ -1255,7 +1239,7 @@ fn run_purge_flow() {
       } catch (err) {}
     }
     print ""
-    print "🎉 " C_GREEN "Purge complete! Reclaimed" target_formatted "of space." C_RESET
+    print "🎉 " Term.color("Purge complete! Reclaimed", "green") Term.color(target_formatted, "cyan") Term.color("of disk space.", "green")
     print ""
   } else {
     print "Purge cancelled."
@@ -1268,9 +1252,9 @@ fn run_whitelist_flow() {
   let running = true
   while running {
     let whitelist = load_whitelist(home)
-    print C_CYAN "====================================================" C_RESET
-    print "            " C_MAGENTA "⚙️  WHITELIST MANAGER" C_RESET
-    print C_CYAN "====================================================" C_RESET
+    print Term.color("====================================================", "cyan")
+    print "            " Term.color("⚙️  WHITELIST MANAGER", "magenta")
+    print Term.color("====================================================", "cyan")
     
     if len(whitelist) == 0 {
       print "  (Whitelist is empty. No paths are currently protected)"
@@ -1282,11 +1266,11 @@ fn run_whitelist_flow() {
         idx = idx + 1
       }
     }
-    print C_CYAN "----------------------------------------------------" C_RESET
+    print Term.color("----------------------------------------------------", "cyan")
     print "  1. Add path/keyword"
     print "  2. Remove path/keyword"
     print "  3. Go Back"
-    print C_CYAN "----------------------------------------------------" C_RESET
+    print Term.color("----------------------------------------------------", "cyan")
     
     print "Select an option (1-3):"
     let choice = input("")
@@ -1299,7 +1283,7 @@ fn run_whitelist_flow() {
       if len(clean_path) > 0 {
         push(whitelist, clean_path)
         save_whitelist(home, whitelist)
-        print C_GREEN "✓ Added to whitelist." C_RESET
+        print Term.color("✓ Added to whitelist.", "green")
       }
       print ""
     } else if choice == "2" {
@@ -1320,9 +1304,9 @@ fn run_whitelist_flow() {
             idx = idx + 1
           }
           save_whitelist(home, new_whitelist)
-          print C_GREEN "✓ Removed from whitelist." C_RESET
+          print Term.color("✓ Removed from whitelist.", "green")
         } else {
-          print C_RED "Invalid number." C_RESET
+          print Term.color("Invalid number.", "red")
         }
         print ""
       }
@@ -1336,9 +1320,9 @@ fn run_whitelist_flow() {
 }
 
 fn show_help() {
-  print C_CYAN "====================================================" C_RESET
-  print "    " C_MAGENTA "🧹 CLEAN-MY-OS: CLI Usage Guide" C_RESET
-  print C_CYAN "====================================================" C_RESET
+  print Term.color("====================================================", "cyan")
+  print "    " Term.color("🧹 CLEAN-MY-OS: CLI Usage Guide", "magenta")
+  print Term.color("====================================================", "cyan")
   print "Usage:"
   print "  npm start                     [TUI] Run interactive menu"
   print "  npm run clean                 [Clean] Run cleanup directly"
@@ -1356,7 +1340,7 @@ fn show_help() {
   print "  npm run purge                 [Purge] Run project build artifact purger"
   print "  npm run help                  [Help] Show this help screen"
 
-  print C_CYAN "====================================================" C_RESET
+  print Term.color("====================================================", "cyan")
   print ""
 }
 
@@ -1364,18 +1348,18 @@ fn interactive_menu() {
   get_home_dir()
   let running = true
   while running {
-    print C_CYAN "====================================================" C_RESET
-    print "    " C_MAGENTA "🧹 CLEAN-MY-OS: System Optimizer & Cleaner" C_RESET
-    print C_CYAN "====================================================" C_RESET
-    print "  " C_BLUE "1." C_RESET " 🔍 Scan & Clean (Deep Cache & Logs Cleanup)"
-    print "  " C_BLUE "2." C_RESET " 🚀 System Optimizer (Flush DNS, RAM, Services)"
-    print "  " C_BLUE "3." C_RESET " 📊 Real-time System Monitor (CPU, RAM, Disk)"
-    print "  " C_BLUE "4." C_RESET " 📂 Visual Disk Space Analyzer (Largest Files/Dirs)"
-    print "  " C_BLUE "5." C_RESET " 🗑️ Smart App Uninstaller (Leftover Cleaner)"
-    print "  " C_BLUE "6." C_RESET " 🚀 Purge Project Build Artifacts (node_modules, etc.)"
-    print "  " C_BLUE "7." C_RESET " ⚙️ Manage Whitelist"
-    print "  " C_BLUE "8." C_RESET " ❌ Exit"
-    print C_CYAN "----------------------------------------------------" C_RESET
+    print Term.color("====================================================", "cyan")
+    print "    " Term.color("🧹 CLEAN-MY-OS: System Optimizer & Cleaner", "magenta")
+    print Term.color("====================================================", "cyan")
+    print "  " Term.color("1.", "blue") " 🔍 Scan & Clean (Deep Cache & Logs Cleanup)"
+    print "  " Term.color("2.", "blue") " 🚀 System Optimizer (Flush DNS, RAM, Services)"
+    print "  " Term.color("3.", "blue") " 📊 Real-time System Monitor (CPU, RAM, Disk)"
+    print "  " Term.color("4.", "blue") " 📂 Visual Disk Space Analyzer (Largest Files/Dirs)"
+    print "  " Term.color("5.", "blue") " 🗑️ Smart App Uninstaller (Leftover Cleaner)"
+    print "  " Term.color("6.", "blue") " 🚀 Purge Project Build Artifacts (node_modules, etc.)"
+    print "  " Term.color("7.", "blue") " ⚙️ Manage Whitelist"
+    print "  " Term.color("8.", "blue") " ❌ Exit"
+    print Term.color("----------------------------------------------------", "cyan")
     
     print "Select an option (1-8):"
     let choice = input("")
@@ -1396,10 +1380,10 @@ fn interactive_menu() {
     } else if choice == "7" {
       run_whitelist_flow()
     } else if choice == "8" {
-      print C_GREEN "Goodbye! Keep your OS clean and fast." C_RESET
+      print Term.color("Goodbye! Keep your OS clean and fast.", "green")
       running = false
     } else {
-      print C_RED "Invalid choice, please select 1-8." C_RESET
+      print Term.color("Invalid choice, please select 1-8.", "red")
       print ""
     }
   }

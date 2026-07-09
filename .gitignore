@@ -6,3 +6,6 @@ dist/
 lint_report.md
 package-lock.json
 examples/
+.DS_Store
+.archive
+.trash
