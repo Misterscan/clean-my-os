@@ -3,82 +3,76 @@
     A lightweight test-runner framework for modular Sesi scripts.
     Includes beautiful custom color logs, assertion utilities, and final test suite counters.
 */
+allow "std/terminal" in with {color}
 
-let green_tick = "✓ "
-let red_cross = "❌ "
+fn success(msg: string) { show color("[SUCCESS] " + msg, "green") }
+fn error(msg: string) { show color("[ERROR] " + msg, "red") }
+fn info(msg: string) { show color("[INFO] " + msg, "blue") }
+fn warning(msg: string) { show color("[WARNING] " + msg, "yellow") }
 
+/**
+  Asserts if two values are equal and shows a colored PASS/FAIL message.
+
+  Parameters:
+  - actual: The actual value to be tested.
+  - expected: The expected value to compare against.
+  - testName: A descriptive name for the test case.
+
+  Returns:
+  true if the assertion passes, false otherwise.
+*/
 export fn assert_equals(actual, expected, testName: string) {
   if actual == expected {
-    print green_tick "PASS:" testName
+    success("PASS: " + testName)
     return true
   } else {
-    print red_cross "FAIL:" testName
-    print "  -> Expected:" expected
-    print "  -> Actual:" actual
+    error("FAIL: " + testName) 
+    info("  -> Expected: " + expected)
+    info("  -> Actual: " + actual)
     return false
   }
 }
 
+/**
+  Asserts if a value is not null and shows a colored PASS/FAIL message.
+
+  Parameters:
+  - val: The value to be tested.
+  - testName: A descriptive name for the test case.
+
+  Returns:
+  true if the assertion passes, false otherwise.
+*/
 export fn assert_not_null(val, testName: string) {
   if val == null {
-    print red_cross "FAIL:" testName "(Value is null)"
+    error("FAIL: " + testName + " (Value is null)")
     return false
   } else {
-    print green_tick "PASS:" testName
+    success("PASS: " + testName)
     return true
   }
 }
 
+/**
+  Runs a test suite and shows a colored summary.
+
+  Parameters:
+  - suiteName: The name of the test suite.
+  - results: An array of boolean test results.
+
+  Returns:
+  true if all tests pass, false otherwise.
+*/
 export fn run_test_suite(suiteName: string, results: array) {
-  print "========================================="
-  print "   TEST SUITE RUNNER:" suiteName
-  print "========================================="
-  
+  info("   TEST SUITE RUNNER: " + suiteName)
   let passed = 0
   let failed = 0
-  
-  for res in results {
-    if res == true {
-      passed = passed + 1
-    } else {
-      failed = failed + 1
-    }
-  }
-  
-  print "-----------------------------------------"
-  print "📊 Final Summary:"
-  print "   Passed:" passed
-  print "   Failed:" failed
-  
-  if failed == 0 {
-    print "🎉 ALL TESTS PASSED SUCCESSFULLY!"
-  } else {
-    print "⚠️ SOME TESTS FAILED. PLEASE AUDIT SPECIFICATIONS."
-  }
-  print "========================================="
-  
-  if failed == 0 {
-    return true
-  }
+  for res in results { if res == true { passed = passed + 1 } else { failed = failed + 1 } }
+  info("📊 Final Summary:")
+  info("   Passed: " + passed)
+  info("   Failed: " + failed)
+  if failed == 0 { success("ALL TESTS PASSED SUCCESSFULLY!") }
+  else { warning("SOME TESTS FAILED. PLEASE AUDIT SPECIFICATIONS.") }
+  if failed == 0 { return true }
   return false
 }
-
-export fn test_runner() {
-  let tool_refs = {}
-
-  fn register_tool(name: string, func, desc: string) {
-    define_tool(name, func, desc)
-    tool_refs[name] = desc
-  }
-
-  register_tool("assert_equals", assert_equals, "Asserts if two values are equal, prints colored PASS/FAIL")
-  register_tool("assert_not_null", assert_not_null, "Asserts if a value is not null, prints colored PASS/FAIL")
-  register_tool("run_test_suite", run_test_suite, "Runs a test suite and prints a colored summary")
-  register_tool("test_runner", test_runner, "Returns a map of all test runner tools")
-
-  let _registry = list_tools()
-  print "📦 test-runner tool registry loaded —" str(len(_registry)) "tools available"
-  print to_json(tool_refs)
-}
-
-test_runner()

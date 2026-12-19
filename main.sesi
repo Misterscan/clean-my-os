@@ -12,8 +12,7 @@
 */
 
 allow "std/time" in with {sleep, now, format}
-allow "std/math" in with {floor}
-allow "helpers/safe" in with Safe
+allow "helpers/safe" in as Safe
 
 let verbose = false
 
@@ -23,54 +22,41 @@ let verbose = false
 
 export fn get_platform() -> str {
   try {
-    let p = trim(exec("node -p \"process.platform\""))
+    let p = trim(run("node -p \"process.platform\""))
     return p
   } catch (e) {
-    // Fallback
+    return "unknown"
   }
-  return "unknown"
 }
 
 // ==========================================
 // 2. Color and Terminal Definitions
 // ==========================================
 
-allow "std/terminal" in with Term
+allow "std/terminal" in as Term
 
 // ==========================================
 // 3. Helper Functions
 // ==========================================
 
 export fn get_home_dir() -> str {
+  let home = "/Users"
   try {
     let platform = get_platform()
     if platform == "win32" {
-      let home = trim(exec("node -p \"process.env.USERPROFILE\""))
+      home = $USERPROFILE
       return home
     } else {
-      let home = trim(exec("node -p \"process.env.HOME\""))
+      home = $HOME
       return home
     }
   } catch (e) {
-    // Fallback
+    return home
   }
-  return "/Users"
 }
 
 export fn path_exists(path: str) -> bool {
-  try {
-    let platform = get_platform()
-    if platform == "win32" {
-      let res = trim(exec("powershell -Command \"if (Test-Path '" + path + "') { Write-Output 'yes' } else { Write-Output 'no' }\""))
-      return res == "yes"
-    } else {
-      let res = trim(exec("test -e \"" + path + "\" && echo \"yes\" || echo \"no\""))
-      return res == "yes"
-    }
-  } catch (e) {
-    // Ignore
-  }
-  return false
+  return exists(path)
 }
 
 fn get_path_size(path: str) -> num {
@@ -80,7 +66,7 @@ fn get_path_size(path: str) -> num {
       let cmd = "powershell -Command \"if (Test-Path '" + path + "') { (Get-ChildItem -Path '" + path + "' -Recurse -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum } else { Write-Output 0 }\""
       let output = trim(exec(cmd))
       if verbose {
-        print Term.color("[VERBOSE] Size output:", "yellow") Term.color(output, "yellow")
+        show Term.color("[VERBOSE] Size output:", "yellow") Term.color(output, "yellow")
       }
       if len(output) > 0 && output != "0" {
         let bytes = num(output)
@@ -91,7 +77,7 @@ fn get_path_size(path: str) -> num {
       let cmd = "du -sk \"" + path + "\" 2>/dev/null || true"
       let output = trim(exec(cmd))
       if verbose {
-        print Term.color("[VERBOSE] Size output:", "yellow") Term.color(output, "yellow")
+        show Term.color("[VERBOSE] Size output:", "yellow") Term.color(output, "yellow")
       }
       if len(output) > 0 {
         let parts = split(output, "	")
@@ -102,7 +88,7 @@ fn get_path_size(path: str) -> num {
     }
   } catch (err) {
     if verbose {
-      print Term.color("[VERBOSE] Error checking size:", "red") Term.color(err, "red")
+      show Term.color("[VERBOSE] Error checking size:", "red") Term.color(err, "red")
     }
   }
   return 0
@@ -120,7 +106,7 @@ fn empty_directory(path: str) {
     }
   } catch (err) {
     if verbose {
-      print Term.color("[VERBOSE] Clean error:", "red") Term.color(err, "red")
+      show Term.color("[VERBOSE] Clean error:", "red") Term.color(err, "red")
     }
   }
 }
@@ -156,7 +142,7 @@ fn list_directory_contents(path: str) -> array {
     }
   } catch (e) {
     if verbose {
-      print Term.color("[VERBOSE] Error listing contents:", "red") e
+      show Term.color("[VERBOSE] Error listing contents:", "red") e
     }
   }
   return items
@@ -215,7 +201,7 @@ fn load_whitelist(home: str) -> array {
   let config_dir = home + "/.config/cleanmyos"
   let whitelist_file = config_dir + "/whitelist.txt"
   try {
-    make_dir(config_dir)
+    if !exists(config_dir) { make_dir(config_dir) }
     let content = Safe.readFile(whitelist_file)
     let lines = split(content, "\n")
     for line in lines {
@@ -262,7 +248,7 @@ fn save_whitelist(home: str, whitelist: array) {
   try {
     Safe.writeFile(whitelist_file, content)
   } catch (e) {
-    print Term.color("Failed to save whitelist:", "red") e
+    show Term.color("Failed to save whitelist:", "red") e
   }
 }
 
@@ -271,7 +257,7 @@ fn save_scan_history(home: str, total_kb: num, cleaned_targets: array) {
   let history_file = config_dir + "/history.log"
   try {
     make_dir(config_dir)
-    let ts = format(now(), {"dateStyle": "medium", "timeStyle": "medium"})
+    let ts = format(now())
     let total_str = format_size(total_kb)
     let names = ""
     let first = true
@@ -283,15 +269,9 @@ fn save_scan_history(home: str, total_kb: num, cleaned_targets: array) {
       first = false
     }
     let entry = "[" + ts + "] Cleaned " + total_str + " | Targets: " + names + "\n"
-    let existing = ""
-    try {
-      existing = Safe.readFile(history_file)
-    } catch (e) {}
-    Safe.writeFile(history_file, existing + entry)
+    append_file(history_file, entry)
   } catch (e) {
-    if verbose {
-      print Term.color("[VERBOSE] Failed to save history:", "red") e
-    }
+    show Term.color("Failed to save scan history:", "red") e
   }
 }
 
@@ -335,9 +315,9 @@ fn run_clean_flow(cmdDryRun: bool, is_cli: bool, force: bool) {
     let appdata = ""
     let windir = "C:\\Windows"
     try {
-      temp = trim(exec("node -p \"process.env.TEMP\""))
-      localappdata = trim(exec("node -p \"process.env.LOCALAPPDATA\""))
-      appdata = trim(exec("node -p \"process.env.APPDATA\""))
+      temp = $TEMP
+      localappdata = $LOCALAPPDATA
+      appdata = $APPDATA
     } catch (e) {
       // Fallback defaults
       temp = home + "\\AppData\\Local\\Temp"
@@ -346,116 +326,116 @@ fn run_clean_flow(cmdDryRun: bool, is_cli: bool, force: bool) {
     }
     
     targets = [
-      {"name": "User Temp Folder", "path": temp, "type": "empty"},
-      {"name": "System Temp Folder", "path": windir + "\\Temp", "type": "empty"},
-      {"name": "System Logs", "path": windir + "\\Logs", "type": "empty"},
-      {"name": "Windows Panther Setup Logs", "path": windir + "\\Panther", "type": "empty"},
-      {"name": "npm Caches", "path": appdata + "\\npm-cache", "type": "empty"},
-      {"name": "Yarn Caches", "path": localappdata + "\\Yarn\\Cache", "type": "empty"},
-      {"name": "NuGet Packages", "path": home + "\\.nuget\\packages", "type": "empty"},
-      {"name": "Pip Cache", "path": localappdata + "\\pip\\cache", "type": "empty"},
-      {"name": "Chrome Caches", "path": localappdata + "\\Google\\Chrome\\User Data\\Default\\Cache", "type": "empty"},
-      {"name": "Edge Caches", "path": localappdata + "\\Microsoft\\Edge\\User Data\\Default\\Cache", "type": "empty"},
-      {"name": "Spotify Caches", "path": localappdata + "\\Spotify\\Storage", "type": "empty"},
-      {"name": "Discord Caches", "path": appdata + "\\discord\\Cache", "type": "empty"},
-      {"name": "VS Code Caches", "path": appdata + "\\Code\\Cache", "type": "empty"},
-      {"name": "Firefox Caches", "path": localappdata + "\\Mozilla\\Firefox\\Profiles", "type": "empty"},
-      {"name": "Recycle Bin", "path": "C:\\$Recycle.Bin", "type": "empty"}
+      {name: "User Temp Folder", path: temp, type: "empty"},
+      {name: "System Temp Folder", path: windir + "\\Temp", type: "empty"},
+      {name: "System Logs", path: windir + "\\Logs", type: "empty"},
+      {name: "Windows Panther Setup Logs", path: windir + "\\Panther", type: "empty"},
+      {name: "npm Caches", path: appdata + "\\npm-cache", type: "empty"},
+      {name: "Yarn Caches", path: localappdata + "\\Yarn\\Cache", type: "empty"},
+      {name: "NuGet Packages", path: home + "\\.nuget\\packages", type: "empty"},
+      {name: "Pip Cache", path: localappdata + "\\pip\\cache", type: "empty"},
+      {name: "Chrome Caches", path: localappdata + "\\Google\\Chrome\\User Data\\Default\\Cache", type: "empty"},
+      {name: "Edge Caches", path: localappdata + "\\Microsoft\\Edge\\User Data\\Default\\Cache", type: "empty"},
+      {name: "Spotify Caches", path: localappdata + "\\Spotify\\Storage", type: "empty"},
+      {name: "Discord Caches", path: appdata + "\\discord\\Cache", type: "empty"},
+      {name: "VS Code Caches", path: appdata + "\\Code\\Cache", type: "empty"},
+      {name: "Firefox Caches", path: localappdata + "\\Mozilla\\Firefox\\Profiles", type: "empty"},
+      {name: "Recycle Bin", path: "C:\\$Recycle.Bin", type: "empty"}
     ]
   } else {
     targets = [
-      {"name": "User Cache Folders", "path": home + "/Library/Caches", "type": "empty"},
-      {"name": "User Log Folders", "path": home + "/Library/Logs", "type": "empty"},
-      {"name": "System Log Folders", "path": "/Library/Logs", "type": "empty"},
-      {"name": "Var System Logs", "path": "/var/log", "type": "empty"},
-      {"name": "Xcode DerivedData", "path": home + "/Library/Developer/Xcode/DerivedData", "type": "empty"},
-      {"name": "Xcode Archives", "path": home + "/Library/Developer/Xcode/Archives", "type": "empty"},
-      {"name": "CocoaPods Caches", "path": home + "/Library/Caches/CocoaPods", "type": "empty"},
-      {"name": "npm Caches", "path": home + "/.npm/_cacache", "type": "empty"},
-      {"name": "Yarn Caches", "path": home + "/Library/Caches/Yarn", "type": "empty"},
-      {"name": "Gradle Caches", "path": home + "/.gradle/caches", "type": "empty"},
-      {"name": "Maven Local Repo", "path": home + "/.m2/repository", "type": "empty"},
-      {"name": "Chrome Caches", "path": home + "/Library/Caches/Google/Chrome", "type": "empty"},
-      {"name": "Safari Caches", "path": home + "/Library/Caches/com.apple.Safari", "type": "empty"},
-      {"name": "Homebrew Caches", "path": home + "/Library/Caches/Homebrew", "type": "empty"},
-      {"name": "pip Caches", "path": home + "/Library/Caches/pip", "type": "empty"},
-      {"name": "pnpm Store", "path": home + "/.pnpm-store", "type": "empty"},
-      {"name": "uv Caches", "path": home + "/Library/Caches/uv", "type": "empty"},
-      {"name": "iOS Simulator Caches", "path": home + "/Library/Developer/CoreSimulator/Caches", "type": "empty"},
-      {"name": "Spotify Caches", "path": home + "/Library/Caches/com.spotify.client", "type": "empty"},
-      {"name": "Slack Caches", "path": home + "/Library/Caches/com.tinyspeck.slackmacgap", "type": "empty"},
-      {"name": "VS Code Caches", "path": home + "/Library/Application Support/Code/Cache", "type": "empty"},
-      {"name": "Firefox Caches", "path": home + "/Library/Caches/Firefox", "type": "empty"},
-      {"name": "System Trash bin", "path": home + "/.Trash", "type": "empty"}
+      {name: "User Cache Folders", path: home + "/Library/Caches", type: "empty"},
+      {name: "User Log Folders", path: home + "/Library/Logs", type: "empty"},
+      {name: "System Log Folders", path: "/Library/Logs", type: "empty"},
+      {name: "Var System Logs", path: "/var/log", type: "empty"},
+      {name: "Xcode DerivedData", path: home + "/Library/Developer/Xcode/DerivedData", type: "empty"},
+      {name: "Xcode Archives", path: home + "/Library/Developer/Xcode/Archives", type: "empty"},
+      {name: "CocoaPods Caches", path: home + "/Library/Caches/CocoaPods", type: "empty"},
+      {name: "npm Caches", path: home + "/.npm/_cacache", type: "empty"},
+      {name: "Yarn Caches", path: home + "/Library/Caches/Yarn", type: "empty"},
+      {name: "Gradle Caches", path: home + "/.gradle/caches", type: "empty"},
+      {name: "Maven Local Repo", path: home + "/.m2/repository", type: "empty"},
+      {name: "Chrome Caches", path: home + "/Library/Caches/Google/Chrome", type: "empty"},
+      {name: "Safari Caches", path: home + "/Library/Caches/com.apple.Safari", type: "empty"},
+      {name: "Homebrew Caches", path: home + "/Library/Caches/Homebrew", type: "empty"},
+      {name: "pip Caches", path: home + "/Library/Caches/pip", type: "empty"},
+      {name: "pnpm Store", path: home + "/.pnpm-store", type: "empty"},
+      {name: "uv Caches", path: home + "/Library/Caches/uv", type: "empty"},
+      {name: "iOS Simulator Caches", path: home + "/Library/Developer/CoreSimulator/Caches", type: "empty"},
+      {name: "Spotify Caches", path: home + "/Library/Caches/com.spotify.client", type: "empty"},
+      {name: "Slack Caches", path: home + "/Library/Caches/com.tinyspeck.slackmacgap", type: "empty"},
+      {name: "VS Code Caches", path: home + "/Library/Application Support/Code/Cache", type: "empty"},
+      {name: "Firefox Caches", path: home + "/Library/Caches/Firefox", type: "empty"},
+      {name: "System Trash bin", path: home + "/.Trash", type: "empty"}
     ]
   }
   
-  print Term.color("====================================================", "cyan")
-  print "          " Term.color("🔍 DEEP SYSTEM SCAN & CLEANUP", "magenta")
-  print Term.color("====================================================", "cyan")
-  print Term.color("Scanning system targets...", "yellow")
-  print ""
+  show Term.color("====================================================", "cyan")
+  show "          " Term.color("🔍 DEEP SYSTEM SCAN & CLEANUP", "magenta")
+  show Term.color("====================================================", "cyan")
+  show Term.color("Scanning system targets...", "yellow")
+  show ""
   
   let total_kb = 0
   let scanned_targets = []
   
   for target in targets {
-    let path = target["path"]
-    let name = target["name"]
-    let type = target["type"]
+    let path = target.path
+    let name = target.name
+    let type = target.type
     
     if is_whitelisted(path, whitelist) {
-      print "  " Term.color("[Whitelisted]", "white") name "-> Protected"
+      show "  " Term.color("[Whitelisted]", "white") name "-> Protected"
     } else {
-      print "  Scanning:" name "..."
+      show "  Scanning:" name "..."
       let kb = get_path_size(path)
       if kb > 0 {
         total_kb = total_kb + kb
-        push(scanned_targets, {"name": name, "path": path, "kb": kb, "type": type})
+        push(scanned_targets, {name: name, path: path, kb: kb, type: type})
       }
     }
   }
   
-  print ""
-  print Term.color("=== SCAN COMPLETE ===", "green")
+  show ""
+  show Term.color("=== SCAN COMPLETE ===", "green")
   let formatted_total = format_size(total_kb)
-  print Term.color("Total reclaimable space:", "bold") Term.color(formatted_total, "red")
-  print ""
+  show Term.color("Total reclaimable space:", "bold") Term.color(formatted_total, "red")
+  show ""
   
   if len(scanned_targets) == 0 {
-    print "🎉 Your system is clean! No junk files found."
-    print ""
+    show "🎉 Your system is clean! No junk files found."
+    show ""
     return
   }
   
-  print Term.color("Junk breakdown:", "blue")
+  show Term.color("Junk breakdown:", "blue")
   for t in scanned_targets {
-    let size_str = format_size(t["kb"])
-    print "  •" t["name"] ":" size_str
+    let size_str = format_size(t.kb)
+    show "  •" t.name ":" size_str
     if verbose {
-      let sub_items = list_directory_contents(t["path"])
+      let sub_items = list_directory_contents(t.path)
       if len(sub_items) > 0 {
-        print "    [Verbose] Contents of" Term.color(t["name"], "yellow") ":"
+        show "    [Verbose] Contents of" Term.color(t.name, "yellow") ":"
         for item in sub_items {
-          print "      -" Term.color(item, "yellow")
+          show "      -" Term.color(item, "yellow")
         }
       } else {
-        print "    [Verbose] Contents of" t["name"] ": (Empty or inaccessible)"
+        show "    [Verbose] Contents of" t.name ": (Empty or inaccessible)"
       }
     }
   }
-  print ""
+  show ""
   
   // #6 Selective clean mode — only in interactive sessions
   if !is_cli && !force && len(scanned_targets) > 1 {
-    print Term.color("Select targets to clean (comma-separated numbers, or 'all'):", "yellow")
+    show Term.color("Select targets to clean (comma-separated numbers, or 'all'):", "yellow")
     let idx = 1
     for t in scanned_targets {
-      let size_str = format_size(t["kb"])
-      print "  " idx "." t["name"] "(" size_str ")"
+      let size_str = format_size(t.kb)
+      show "  " idx "." t.name "(" size_str ")"
       idx = idx + 1
     }
-    print Term.color("  Choice (default 'all'):", "cyan")
+    show Term.color("  Choice (default 'all'):", "cyan")
     let sel_input = trim(input(""))
     if len(sel_input) > 0 && sel_input != "all" {
       let sel_parts = split(sel_input, ",")
@@ -470,19 +450,19 @@ fn run_clean_flow(cmdDryRun: bool, is_cli: bool, force: bool) {
         scanned_targets = filtered
         let new_total = 0
         for t in scanned_targets {
-          new_total = new_total + t["kb"]
+          new_total = new_total + t.kb
         }
         total_kb = new_total
         formatted_total = format_size(total_kb)
-        print Term.color("Selected", "green") Term.color(len(scanned_targets), "cyan") Term.color("target(s) —" formatted_total "reclaimable.", "green")
-        print ""
+        show Term.color("Selected", "green") Term.color(len(scanned_targets), "cyan") Term.color("target(s) —" formatted_total "reclaimable.", "green")
+        show ""
       }
     }
   }
   
   let is_dry = cmdDryRun
   if !is_cli {
-    print "Do you want to run in Dry-Run mode? (y/n, default n):"
+    show "Do you want to run in Dry-Run mode? (y/n, default n):"
     let dry_choice = input("")
     if dry_choice == "y" || dry_choice == "Y" {
       is_dry = true
@@ -490,163 +470,175 @@ fn run_clean_flow(cmdDryRun: bool, is_cli: bool, force: bool) {
   }
   
   if is_dry {
-    print Term.color("[Dry Run Mode] No files were deleted.", "yellow")
-    print ""
+    show Term.color("[Dry Run Mode] No files were deleted.", "yellow")
+    show ""
   } else {
     let confirm = "n"
     if force {
       confirm = "y"
     } else {
-      print Term.color("⚠️  Are you sure you want to delete these files? (y/n):", "red")
+      show Term.color("⚠️  Are you sure you want to delete these files? (y/n):", "red")
       confirm = input("")
     }
     
     if confirm == "y" || confirm == "Y" {
-      print ""
-      print Term.color("🧹 Cleaning files...", "yellow")
+      show ""
+      show Term.color("🧹 Cleaning files...", "yellow")
       for t in scanned_targets {
-        print "  Cleaning" t["name"] "..."
-        empty_directory(t["path"])
+        show "  Cleaning" t.name "..."
+        empty_directory(t.path)
       }
-      print ""
-      print "🎉 " Term.color("Cleanup finished! Reclaimed", "green") Term.color(formatted_total, "cyan") Term.color("of disk space.", "green")
+      show ""
+      show "🎉 " Term.color("Cleanup finished! Reclaimed", "green") Term.color(formatted_total, "cyan") Term.color("of disk space.", "green")
       save_scan_history(home, total_kb, scanned_targets)
-      print ""
+      show ""
     } else {
-      print "Cleanup cancelled."
-      print ""
+      show "Cleanup cancelled."
+      show ""
     }
   }
 }
 
+fn run_windows_privileged_optimizations() -> bool {
+  let script = "$ErrorActionPreference = 'Stop'; $failed = 0; "
+  script = script + "Write-Host 'Flushing DNS cache...'; try { $dnsOutput = & ipconfig /flushdns 2>&1; if ($LASTEXITCODE -ne 0) { throw ($dnsOutput | Out-String) }; Write-Host 'DNS cache flushed.' } catch { $failed = $failed + 1; Write-Host 'Failed to flush DNS:'; Write-Host $_ }; "
+  script = script + "Write-Host 'Rebuilding font cache...'; try { $stopped = $false; try { Stop-Service -Name FontCache -ErrorAction Stop; $stopped = $true; Get-ChildItem -Path (Join-Path $env:windir 'ServiceProfiles\\LocalService\\AppData\\Local\\FontCache') -Filter '*.dat' -File -Force -ErrorAction Stop | Remove-Item -Force -ErrorAction Stop } finally { if ($stopped) { Start-Service -Name FontCache -ErrorAction Stop } }; Write-Host 'Font cache cleaned and restarted.' } catch { $failed = $failed + 1; Write-Host 'Failed to rebuild font cache:'; Write-Host $_ }; "
+  script = script + "Read-Host 'Press Enter to return to CleanMyOS' | Out-Null; exit $failed"
+  let escaped = swap(script, "'", "''")
+  let command = "powershell -NoProfile -NonInteractive -Command \"$script = '" + escaped + "'; $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script)); $arguments = '-NoProfile -EncodedCommand ' + $encoded; try { $identity = [Security.Principal.WindowsIdentity]::GetCurrent(); $admin = (New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator); if ($admin) { $process = Start-Process powershell.exe -ArgumentList $arguments -Wait -PassThru -ErrorAction Stop } else { $process = Start-Process powershell.exe -ArgumentList $arguments -Verb RunAs -Wait -PassThru -ErrorAction Stop }; Write-Output $process.ExitCode } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }\""
+  let result = trim(exec(command))
+  if result == "0" {
+    return true
+  }
+  show "    " Term.color("✗ DNS or font cache optimization failed; see the elevated window for details.", "red")
+  return false
+}
+
 fn run_optimize_flow(cmdDryRun: bool) {
-  print Term.color("====================================================", "cyan")
-  print "             " Term.color("🚀 SYSTEM OPTIMIZER SUITE", "magenta")
-  print Term.color("====================================================", "cyan")
+  show Term.color("====================================================", "cyan")
+  show "             " Term.color("🚀 SYSTEM OPTIMIZER SUITE", "magenta")
+  show Term.color("====================================================", "cyan")
   
   if cmdDryRun {
-    print Term.color("[Dry Run Mode] No system changes will be made.", "yellow")
-    print ""
+    show Term.color("[Dry Run Mode] No system changes will be made.", "yellow")
+    show ""
   }
   
-  print "Run optimizations (DNS Flush, memory purge, UI reload)? (y/n):"
+  show "Run optimizations (DNS Flush, memory purge, UI reload)? (y/n):"
   let confirm = input("")
   if confirm != "y" && confirm != "Y" {
-    print "Optimization aborted."
-    print ""
+    show "Optimization aborted."
+    show ""
     return
   }
   
-  print ""
-  print Term.color("Running optimizations...", "yellow")
+  show ""
+  show Term.color("Running optimizations...", "yellow")
   let platform = get_platform()
+  let optimizationFailed = false
   
   if platform == "win32" {
-    // 1. Flush DNS
-    print "  • Flushing DNS caches..."
     if cmdDryRun {
-      print "    " Term.color("[Dry Run] Would run: ipconfig /flushdns", "white")
+      show "  • Flushing DNS caches..."
+      show "    " Term.color("[Dry Run] Would run: ipconfig /flushdns", "white")
+      show "  • Restarting Font Cache service..."
+      show "    " Term.color("[Dry Run] Would stop FontCache, clear its .dat files, then start FontCache.", "white")
     } else {
+      show "  • Opening an Administrator window for DNS and font cache optimization..."
       try {
-        exec("ipconfig /flushdns")
-        print "    " Term.color("✓ DNS Cache Flushed", "green")
+        if !run_windows_privileged_optimizations() {
+          optimizationFailed = true
+        } else {
+          show "    " Term.color("✓ DNS and font cache optimizations completed", "green")
+        }
       } catch (e) {
-        print "    " Term.color("✗ Failed to flush DNS", "red")
+        show "    " Term.color("✗ Could not start the Administrator window; optimization aborted.", "red")
+        show "    " Term.color("Approve the Windows elevation prompt and try again.", "yellow")
+        return
       }
     }
     
-    // 2. Clear Font Cache
-    print "  • Restarting Font Cache service..."
+    show "  • Restarting Windows Explorer shell..."
     if cmdDryRun {
-      print "    " Term.color("[Dry Run] Would run: Stop-Service FontCache → clear .dat → Start-Service FontCache", "white")
+      show "    " Term.color("[Dry Run] Would restart Explorer in the current Windows session.", "white")
     } else {
       try {
-        exec("powershell -Command \"Stop-Service -Name FontCache -Force; Remove-Item -Path 'C:\\Windows\\ServiceProfiles\\LocalService\\AppData\\Local\\FontCache\\*.dat' -Force -ErrorAction SilentlyContinue; Start-Service -Name FontCache\"")
-        print "    " Term.color("✓ Font cache cleaned & restarted", "green")
+        exec("powershell -NoProfile -NonInteractive -Command \"$ErrorActionPreference = 'Stop'; $session = (Get-Process -Id $PID).SessionId; $explorers = @(Get-Process | Where-Object { $_.ProcessName -eq 'explorer' -and $_.SessionId -eq $session }); $restart = $explorers.Count -eq 0; try { foreach ($explorer in $explorers) { Stop-Process -Id $explorer.Id -Force -ErrorAction Stop; $restart = $true } } finally { if ($restart) { Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -ErrorAction Stop } }\"")
+        show "    " Term.color("✓ Explorer shell restarted", "green")
       } catch (e) {
-        print "    " Term.color("✗ Failed to rebuild font cache (requires Administrator rights)", "red")
-      }
-    }
-    
-    // 3. Restart Explorer
-    print "  • Restarting Windows Explorer shell..."
-    if cmdDryRun {
-      print "    " Term.color("[Dry Run] Would run: taskkill /f /im explorer.exe && start explorer.exe", "white")
-    } else {
-      try {
-        exec("taskkill /f /im explorer.exe && start explorer.exe")
-        print "    " Term.color("✓ Explorer shell restarted", "green")
-      } catch (e) {
-        print "    " Term.color("✗ Failed to reload Explorer", "red")
+        optimizationFailed = true
+        show "    " Term.color("✗ Failed to reload Explorer; check the error above.", "red")
       }
     }
   } else {
     // 1. Flush DNS
-    print "  • Flushing DNS caches..."
+    show "  • Flushing DNS caches..."
     if cmdDryRun {
-      print "    " Term.color("[Dry Run] Would run: dscacheutil -flushcache; killall -HUP mDNSResponder", "white")
+      show "    " Term.color("[Dry Run] Would run: dscacheutil -flushcache; killall -HUP mDNSResponder", "white")
     } else {
       try {
         exec("dscacheutil -flushcache; killall -HUP mDNSResponder 2>/dev/null || true")
-        print "    " Term.color("✓ DNS Cache Flushed", "green")
+        show "    " Term.color("✓ DNS Cache Flushed", "green")
       } catch (e) {
-        print "    " Term.color("✗ Failed to flush DNS", "red")
+        show "    " Term.color("✗ Failed to flush DNS", "red")
       }
     }
     
     // 2. Rebuild LaunchServices Database
-    print "  • Rebuilding LaunchServices database (fixes association issues)..."
+    show "  • Rebuilding LaunchServices database (fixes association issues)..."
     if cmdDryRun {
-      print "    " Term.color("[Dry Run] Would run: lsregister -kill -r -domain local -domain system -domain user", "white")
+      show "    " Term.color("[Dry Run] Would run: lsregister -kill -r -domain local -domain system -domain user", "white")
     } else {
       try {
         exec("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -kill -r -domain local -domain system -domain user 2>/dev/null || true")
-        print "    " Term.color("✓ LaunchServices rebuilt", "green")
+        show "    " Term.color("✓ LaunchServices rebuilt", "green")
       } catch (e) {
-        print "    " Term.color("✗ Failed to rebuild LaunchServices", "red")
+        show "    " Term.color("✗ Failed to rebuild LaunchServices", "red")
       }
     }
     
     // 3. Purge inactive RAM
-    print "  • Purging inactive memory..."
+    show "  • Purging inactive memory..."
     if cmdDryRun {
-      print "    " Term.color("[Dry Run] Would run: purge", "white")
+      show "    " Term.color("[Dry Run] Would run: purge", "white")
     } else {
       try {
         exec("purge 2>/dev/null || true")
-        print "    " Term.color("✓ RAM compressed/purged", "green")
+        show "    " Term.color("✓ RAM compressed/purged", "green")
       } catch (e) {
-        print "    " Term.color("✗ Memory purge failed (may require sudo)", "red")
+        show "    " Term.color("✗ Memory purge failed (may require sudo)", "red")
       }
     }
     
     // 4. Reload Finder & Dock
-    print "  • Restarting system UI (Finder & Dock)..."
+    show "  • Restarting system UI (Finder & Dock)..."
     if cmdDryRun {
-      print "    " Term.color("[Dry Run] Would run: killall Finder && killall Dock", "white")
+      show "    " Term.color("[Dry Run] Would run: killall Finder && killall Dock", "white")
     } else {
       try {
         exec("killall Finder && killall Dock 2>/dev/null || true")
-        print "    " Term.color("✓ UI refreshed successfully", "green")
+        show "    " Term.color("✓ UI refreshed successfully", "green")
       } catch (e) {
-        print "    " Term.color("✗ Failed to reload system processes", "red")
+        show "    " Term.color("✗ Failed to reload system processes", "red")
       }
     }
   }
   
-  print ""
+  show ""
   if cmdDryRun {
-    print "🔍 " Term.color("[Dry Run] Optimization preview complete. No changes made.", "yellow")
+    show "🔍 " Term.color("[Dry Run] Optimization preview complete. No changes made.", "yellow")
+  } else if optimizationFailed {
+    show Term.color("Optimization finished with errors; review the messages above.", "red")
   } else {
-    print "🎉 " Term.color("System optimization complete!", "green")
+    show "🎉 " Term.color("System optimization complete!", "green")
   }
-  print ""
+  show ""
 }
 
 fn run_status_flow() {
   Term.clear()
-  print Term.color("====================================================", "cyan")
-  print "         " Term.color("📊 SYSTEM PERFORMANCE DASHBOARD", "magenta")
+  show Term.color("====================================================", "cyan")
+  show "         " Term.color("📊 SYSTEM PERFORMANCE DASHBOARD", "magenta")
   
   let platform = get_platform()
   
@@ -655,12 +647,12 @@ fn run_status_flow() {
       // Clear current content
       let display_cycle = cycle + 1
       Term.cursor(1, 1)
-      print Term.color("====================================================", "cyan")
-      print "         " Term.color("📊 SYSTEM PERFORMANCE DASHBOARD", "magenta")
-      print "               (Cycle" display_cycle "of 15)"
-      print "             (Monitoring in real-time)"
-      print "               (Press Ctrl+C to exit)"
-      print Term.color("====================================================", "cyan")
+      show Term.color("====================================================", "cyan")
+      show "         " Term.color("📊 SYSTEM PERFORMANCE DASHBOARD", "magenta")
+      show "               (Cycle" display_cycle "of 15)"
+      show "             (Monitoring in real-time)"
+      show "               (Press Ctrl+C to exit)"
+      show Term.color("====================================================", "cyan")
       
       if platform == "win32" {
         // Windows Status queries
@@ -672,7 +664,7 @@ fn run_status_flow() {
           active_cpu = num(cpu_out)
         } catch (e) {}
         let cpu_bar = make_bar(active_cpu)
-        print Term.color("CPU Load:", "bold") "   [" cpu_bar "]" active_cpu "%"
+        show Term.color("CPU Load:", "bold") "   [" cpu_bar "]" active_cpu "%"
         
         // 2. RAM
         let mem_pct = 0.0
@@ -695,7 +687,7 @@ fn run_status_flow() {
         } catch (e) {}
         let mem_bar = make_bar(mem_pct)
         let rounded_mem = floor(mem_pct * 10) / 10
-        print Term.color("RAM Usage:", "bold") "  [" mem_bar "]" rounded_mem "% (" used_mem_formatted "/" total_mem_formatted ")"
+        show Term.color("RAM Usage:", "bold") "  [" mem_bar "]" rounded_mem "% (" used_mem_formatted "/" total_mem_formatted ")"
         
         // 3. Disk
         let disk_pct = 0.0
@@ -719,7 +711,7 @@ fn run_status_flow() {
         } catch (e) {}
         let disk_bar = make_bar(disk_pct)
         let rounded_disk = floor(disk_pct * 10) / 10
-        print Term.color("Disk Space:", "bold") " [" disk_bar "]" rounded_disk "% (" disk_used_formatted "used," disk_free_formatted "free)"
+        show Term.color("Disk Space:", "bold") " [" disk_bar "]" rounded_disk "% (" disk_used_formatted "used," disk_free_formatted "free)"
         
         // 4. Battery
         let has_battery = false
@@ -744,9 +736,9 @@ fn run_status_flow() {
         
         if has_battery {
           let batt_bar = make_bar(batt_pct)
-          print Term.color("Battery:", "bold") "    [" batt_bar "]" batt_pct "% (" batt_status ")"
+          show Term.color("Battery:", "bold") "    [" batt_bar "]" batt_pct "% (" batt_status ")"
         } else {
-          print Term.color("Power:", "bold") "      AC Power Connected (No Battery)"
+          show Term.color("Power:", "bold") "      AC Power Connected (No Battery)"
         }
         
         // 5. Uptime
@@ -754,8 +746,8 @@ fn run_status_flow() {
         try {
           uptime_str = trim(exec("powershell -Command \"$u = Get-CimInstance Win32_OperatingSystem; $w = (Get-Date) - $u.LastBootUpTime; Write-Output \\\"$($w.Days) days, $($w.Hours) hours, $($w.Minutes) minutes\\\"\""))
         } catch (e) {}
-        print Term.color("Uptime:", "bold") "     " uptime_str
-        print Term.color("====================================================", "cyan")
+        show Term.color("Uptime:", "bold") "     " uptime_str
+        show Term.color("====================================================", "cyan")
         
       } else {
         // macOS Status queries
@@ -792,7 +784,7 @@ fn run_status_flow() {
         
         let cpu_bar = make_bar(active_cpu)
         let rounded_cpu = floor(active_cpu * 10) / 10
-        print Term.color("CPU Load:", "bold") "   [" cpu_bar "]" rounded_cpu "%"
+        show Term.color("CPU Load:", "bold") "   [" cpu_bar "]" rounded_cpu "%"
         
         // 2. RAM
         let mem_line = ""
@@ -835,7 +827,7 @@ fn run_status_flow() {
         
         let mem_bar = make_bar(mem_pct)
         let rounded_mem = floor(mem_pct * 10) / 10
-        print Term.color("RAM Usage:", "bold") "  [" mem_bar "]" rounded_mem "% (" used_mem_formatted "/" total_mem_formatted ")"
+        show Term.color("RAM Usage:", "bold") "  [" mem_bar "]" rounded_mem "% (" used_mem_formatted "/" total_mem_formatted ")"
         
         // 3. Disk
         let df_out = ""
@@ -851,7 +843,7 @@ fn run_status_flow() {
         let disk_pct = num(swap(disk_pct_str, "%", ""))
         let disk_bar = make_bar(disk_pct)
         
-        print Term.color("Disk Space:", "bold") " [" disk_bar "]" disk_pct "% (" disk_used "used," disk_avail "free," disk_total "total)"
+        show Term.color("Disk Space:", "bold") " [" disk_bar "]" disk_pct "% (" disk_used "used," disk_avail "free," disk_total "total)"
         
         // 4. Battery
         let batt_out = ""
@@ -881,9 +873,9 @@ fn run_status_flow() {
         
         if has_battery {
           let batt_bar = make_bar(batt_pct)
-          print Term.color("Battery:", "bold") "    [" batt_bar "]" batt_pct "% (" batt_status ")"
+          show Term.color("Battery:", "bold") "    [" batt_bar "]" batt_pct "% (" batt_status ")"
         } else {
-          print Term.color("Power:", "bold") "      AC Power Connected (No Battery)"
+          show Term.color("Power:", "bold") "      AC Power Connected (No Battery)"
         }
         
         // 5. Uptime
@@ -891,29 +883,29 @@ fn run_status_flow() {
         try {
           uptime_out = trim(exec("uptime"))
         } catch (e) {}
-        print Term.color("Uptime:", "bold") "     " uptime_out
-        print Term.color("====================================================", "cyan")
+        show Term.color("Uptime:", "bold") "     " uptime_out
+        show Term.color("====================================================", "cyan")
       }
       
     } catch (e) {
-      print "Error fetching telemetry:" e
+      show "Error fetching telemetry:" e
     }
     
     sleep(2000)
   }
   
-  print ""
-  print "Status monitoring finished."
-  print ""
+  show ""
+  show "Status monitoring finished."
+  show ""
 }
 
 fn run_analyze_flow() {
   let home = get_home_dir()
-  print Term.color("====================================================", "cyan")
-  print "            " Term.color("📂 DISK SPACE ANALYZER", "magenta")
-  print Term.color("====================================================", "cyan")
+  show Term.color("====================================================", "cyan")
+  show "            " Term.color("📂 DISK SPACE ANALYZER", "magenta")
+  show Term.color("====================================================", "cyan")
   
-  print "Enter directory path to analyze (default is home):"
+  show "Enter directory path to analyze (default is home):"
   let path_to_scan = input("")
   let path = trim(path_to_scan)
   if len(path) == 0 {
@@ -921,14 +913,14 @@ fn run_analyze_flow() {
   }
   
   if !path_exists(path) {
-    print Term.color("Error: Path does not exist:", "red") path
-    print ""
+    show Term.color("Error: Path does not exist:", "red") path
+    show ""
     return
   }
   
-  print ""
-  print Term.color("Scanning directory (this may take a few seconds)...", "yellow")
-  print ""
+  show ""
+  show Term.color("Scanning directory (this may take a few seconds)...", "yellow")
+  show ""
   
   let platform = get_platform()
   let du_out = ""
@@ -942,10 +934,10 @@ fn run_analyze_flow() {
     }
     
     let lines = split(du_out, "\n")
-    print Term.color("Top largest items in:", "green") path
-    print Term.color("----------------------------------------------------", "cyan")
-    print Term.color("  SIZE       NAME", "bold")
-    print Term.color("----------------------------------------------------", "cyan")
+    show Term.color("Top largest items in:", "green") path
+    show Term.color("----------------------------------------------------", "cyan")
+    show Term.color("  SIZE       NAME", "bold")
+    show Term.color("----------------------------------------------------", "cyan")
     
     let count = 0
     for line in lines {
@@ -967,40 +959,40 @@ fn run_analyze_flow() {
           while len(padded_size) < 10 {
             padded_size = padded_size + " "
           }
-          print " " padded_size name
+          show " " padded_size name
           count = count + 1
         }
       }
     }
     
     if count == 0 {
-      print "  No files found in directory."
+      show "  No files found in directory."
     }
-    print Term.color("----------------------------------------------------", "cyan")
-    print ""
+    show Term.color("----------------------------------------------------", "cyan")
+    show ""
   } catch (e) {
-    print Term.color("Failed to analyze directory:", "red") e
-    print ""
+    show Term.color("Failed to analyze directory:", "red") e
+    show ""
   }
 }
 
 fn run_uninstall_flow() {
-  print Term.color("====================================================", "cyan")
-  print "            " Term.color("🗑️  SMART APPLICATION UNINSTALLER", "magenta")
-  print Term.color("====================================================", "cyan")
+  show Term.color("====================================================", "cyan")
+  show "            " Term.color("🗑️  SMART APPLICATION UNINSTALLER", "magenta")
+  show Term.color("====================================================", "cyan")
   
-  print "Enter Application Name (e.g. Spotify, Slack, Chrome):"
+  show "Enter Application Name (e.g. Spotify, Slack, Chrome):"
   let app_name = input("")
   let clean_app_name = trim(app_name)
   
   if len(clean_app_name) == 0 {
-    print "Application name cannot be empty."
-    print ""
+    show "Application name cannot be empty."
+    show ""
     return
   }
   
-  print ""
-  print Term.color("🔍 Searching for application and leftovers...", "yellow")
+  show ""
+  show Term.color("🔍 Searching for application and leftovers...", "yellow")
   
   let home = get_home_dir()
   let platform = get_platform()
@@ -1010,8 +1002,8 @@ fn run_uninstall_flow() {
     try {
       let program_files = "C:\\Program Files"
       let program_files_x86 = "C:\\Program Files (x86)"
-      let appdata = trim(exec("node -p \"process.env.APPDATA\""))
-      let localappdata = trim(exec("node -p \"process.env.LOCALAPPDATA\""))
+      let appdata = $APPDATA
+      let localappdata = $LOCALAPPDATA
       
       let cmd = "powershell -Command \"Get-ChildItem -Path '" + program_files + "', '" + program_files_x86 + "', '" + appdata + "', '" + localappdata + "' -Filter '*" + clean_app_name + "*' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }\""
       let search_out = trim(exec(cmd))
@@ -1068,14 +1060,14 @@ fn run_uninstall_flow() {
   }
   
   if len(results) == 0 {
-    print "No leftovers or application files found matching:" clean_app_name
-    print ""
+    show "No leftovers or application files found matching:" clean_app_name
+    show ""
     return
   }
   
-  print ""
-  print Term.color("Found", "green") Term.color(len(results), "cyan") Term.color("related files:", "green")
-  print Term.color("----------------------------------------------------", "cyan")
+  show ""
+  show Term.color("Found", "green") Term.color(len(results), "cyan") Term.color("related files:", "green")
+  show Term.color("----------------------------------------------------", "cyan")
   
   let total_kb = 0
   let sized_results = []
@@ -1083,47 +1075,47 @@ fn run_uninstall_flow() {
   for path in results {
     let kb = get_path_size(path)
     total_kb = total_kb + kb
-    push(sized_results, {"path": path, "kb": kb})
+    push(sized_results, {path: path, kb: kb})
     
     let size_str = format_size(kb)
     let padded_size = size_str
     while len(padded_size) < 10 {
       padded_size = padded_size + " "
     }
-    print " " padded_size path
+    show " " padded_size path
   }
   
-  print Term.color("----------------------------------------------------", "cyan")
+  show Term.color("----------------------------------------------------", "cyan")
   let total_formatted = format_size(total_kb)
-  print Term.color("Total size of leftovers:", "bold") Term.color(total_formatted, "red")
-  print ""
+  show Term.color("Total size of leftovers:", "bold") Term.color(total_formatted, "red")
+  show ""
   
-  print Term.color("⚠️  Are you sure you want to permanently delete all these files? (y/n):", "red")
+  show Term.color("⚠️  Are you sure you want to permanently delete all these files? (y/n):", "red")
   let confirm = input("")
   if confirm == "y" || confirm == "Y" {
-    print ""
-    print Term.color("Removing files...", "yellow")
+    show ""
+    show Term.color("Removing files...", "yellow")
     for item in sized_results {
-      print "  Deleting" item["path"] "..."
+      show "  Deleting" item.path "..."
       try {
-        exec("rm -rf \"" + item["path"] + "\"")
+        exec("rm -rf \"" + item.path + "\"")
       } catch (err) {}
     }
-    print ""
-    print "🎉 " Term.color("Uninstall complete! Reclaimed", "green") Term.color(total_formatted, "cyan") Term.color("of disk space.", "green")
-    print ""
+    show ""
+    show "🎉 " Term.color("Uninstall complete! Reclaimed", "green") Term.color(total_formatted, "cyan") Term.color("of disk space.", "green")
+    show ""
   } else {
-    print "Uninstall cancelled."
-    print ""
+    show "Uninstall cancelled."
+    show ""
   }
 }
 
 fn run_purge_flow() {
-  print Term.color("====================================================", "cyan")
-  print "            " Term.color("🚀 PROJECT BUILD ARTIFACT PURGER", "magenta")
-  print Term.color("====================================================", "cyan")
+  show Term.color("====================================================", "cyan")
+  show "            " Term.color("🚀 PROJECT BUILD ARTIFACT PURGER", "magenta")
+  show Term.color("====================================================", "cyan")
   
-  print "Enter project directory path to scan (default is current folder):"
+  show "Enter project directory path to scan (default is current folder):"
   let input_path = input("")
   let path = trim(input_path)
   if len(path) == 0 {
@@ -1131,15 +1123,15 @@ fn run_purge_flow() {
   }
   
   if !path_exists(path) {
-    print Term.color("Error: Path does not exist:", "red") path
-    print ""
+    show Term.color("Error: Path does not exist:", "red") path
+    show ""
     return
   }
   
-  print ""
-  print Term.color("Scanning for build artifacts (node_modules, dist, build, target, .next, .nuxt)...", "yellow")
-  print "This may take a moment..."
-  print ""
+  show ""
+  show Term.color("Scanning for build artifacts (node_modules, dist, build, target, .next, .nuxt)...", "yellow")
+  show "This may take a moment..."
+  show ""
   
   let platform = get_platform()
   let out = ""
@@ -1152,8 +1144,8 @@ fn run_purge_flow() {
       out = trim(exec(cmd))
     }
   } catch (e) {
-    print Term.color("Error scanning:", "red") e
-    print ""
+    show Term.color("Error scanning:", "red") e
+    show ""
     return
   }
   
@@ -1167,35 +1159,35 @@ fn run_purge_flow() {
   }
   
   if len(found) == 0 {
-    print "🎉 No build artifacts found to purge!"
-    print ""
+    show "🎉 No build artifacts found to purge!"
+    show ""
     return
   }
   
-  print Term.color("Found", "green") Term.color(len(found), "cyan") Term.color("build artifacts:", "green")
+  show Term.color("Found", "green") Term.color(len(found), "cyan") Term.color("build artifacts:", "green")
   let sized_found = []
   let total_kb = 0
   let idx = 1
   for item in found {
     let kb = get_path_size(item)
     total_kb = total_kb + kb
-    push(sized_found, {"path": item, "kb": kb})
+    push(sized_found, {path: item, kb: kb})
     
     let size_str = format_size(kb)
     let padded_size = size_str
     while len(padded_size) < 10 {
       padded_size = padded_size + " "
     }
-    print "  " idx "." padded_size item
+    show "  " idx "." padded_size item
     idx = idx + 1
   }
   
-  print Term.color("----------------------------------------------------", "cyan")
+  show Term.color("----------------------------------------------------", "cyan")
   let total_formatted = format_size(total_kb)
-  print Term.color("Total reclaimable space:", "bold") Term.color(total_formatted, "red")
-  print ""
+  show Term.color("Total reclaimable space:", "bold") Term.color(total_formatted, "red")
+  show ""
   
-  print "Select artifacts to delete (comma-separated numbers, or 'all', default 'all'):"
+  show "Select artifacts to delete (comma-separated numbers, or 'all', default 'all'):"
   let choice = trim(input(""))
   let targets_to_delete = []
   
@@ -1212,38 +1204,38 @@ fn run_purge_flow() {
   }
   
   if len(targets_to_delete) == 0 {
-    print "No artifacts selected. Aborting."
-    print ""
+    show "No artifacts selected. Aborting."
+    show ""
     return
   }
   
   let target_kb = 0
   for t in targets_to_delete {
-    target_kb = target_kb + t["kb"]
+    target_kb = target_kb + t.kb
   }
   let target_formatted = format_size(target_kb)
   
-  print Term.color("⚠️  Are you sure you want to permanently delete these", "red") Term.color(len(targets_to_delete), "yellow") Term.color("items (", "red") Term.color(target_formatted, "cyan") Term.color(")? (y/n):", "red")
+  show Term.color("⚠️  Are you sure you want to permanently delete these", "red") Term.color(len(targets_to_delete), "yellow") Term.color("items (", "red") Term.color(target_formatted, "cyan") Term.color(")? (y/n):", "red")
   let confirm = input("")
   if confirm == "y" || confirm == "Y" {
-    print ""
-    print Term.color("Purging artifacts...", "yellow")
+    show ""
+    show Term.color("Purging artifacts...", "yellow")
     for item in targets_to_delete {
-      print "  Deleting" item["path"] "..."
+      show "  Deleting" item.path "..."
       try {
         if platform == "win32" {
-          exec("powershell -Command \"Remove-Item -Path '" + item["path"] + "' -Recurse -Force -ErrorAction SilentlyContinue\"")
+          exec("powershell -Command \"Remove-Item -Path '" + item.path + "' -Recurse -Force -ErrorAction SilentlyContinue\"")
         } else {
-          exec("rm -rf \"" + item["path"] + "\"")
+          exec("rm -rf \"" + item.path + "\"")
         }
-      } catch (err) {}
+      } catch (err) { show "    Failed to delete" item.path }
     }
-    print ""
-    print "🎉 " Term.color("Purge complete! Reclaimed", "green") Term.color(target_formatted, "cyan") Term.color("of disk space.", "green")
-    print ""
+    show ""
+    show "🎉 " Term.color("Purge complete! Reclaimed", "green") Term.color(target_formatted, "cyan") Term.color("of disk space.", "green")
+    show ""
   } else {
-    print "Purge cancelled."
-    print ""
+    show "Purge cancelled."
+    show ""
   }
 }
 
@@ -1252,46 +1244,46 @@ fn run_whitelist_flow() {
   let running = true
   while running {
     let whitelist = load_whitelist(home)
-    print Term.color("====================================================", "cyan")
-    print "            " Term.color("⚙️  WHITELIST MANAGER", "magenta")
-    print Term.color("====================================================", "cyan")
+    show Term.color("====================================================", "cyan")
+    show "            " Term.color("⚙️  WHITELIST MANAGER", "magenta")
+    show Term.color("====================================================", "cyan")
     
     if len(whitelist) == 0 {
-      print "  (Whitelist is empty. No paths are currently protected)"
+      show "  (Whitelist is empty. No paths are currently protected)"
     } else {
-      print "Protected paths / keywords:"
+      show "Protected paths / keywords:"
       let idx = 1
       for item in whitelist {
-        print "  " idx "." item
+        show "  " idx "." item
         idx = idx + 1
       }
     }
-    print Term.color("----------------------------------------------------", "cyan")
-    print "  1. Add path/keyword"
-    print "  2. Remove path/keyword"
-    print "  3. Go Back"
-    print Term.color("----------------------------------------------------", "cyan")
+    show Term.color("----------------------------------------------------", "cyan")
+    show "  1. Add path/keyword"
+    show "  2. Remove path/keyword"
+    show "  3. Go Back"
+    show Term.color("----------------------------------------------------", "cyan")
     
-    print "Select an option (1-3):"
+    show "Select an option (1-3):"
     let choice = input("")
-    print ""
+    show ""
     
     if choice == "1" {
-      print "Enter path or keyword to whitelist:"
+      show "Enter path or keyword to whitelist:"
       let path = input("")
       let clean_path = trim(path)
       if len(clean_path) > 0 {
         push(whitelist, clean_path)
         save_whitelist(home, whitelist)
-        print Term.color("✓ Added to whitelist.", "green")
+        show Term.color("✓ Added to whitelist.", "green")
       }
-      print ""
+      show ""
     } else if choice == "2" {
       if len(whitelist) == 0 {
-        print "Whitelist is already empty."
-        print ""
+        show "Whitelist is already empty."
+        show ""
       } else {
-        print "Enter number to remove:"
+        show "Enter number to remove:"
         let num_str = input("")
         let remove_idx = num(trim(num_str))
         if remove_idx >= 1 && remove_idx <= len(whitelist) {
@@ -1304,66 +1296,66 @@ fn run_whitelist_flow() {
             idx = idx + 1
           }
           save_whitelist(home, new_whitelist)
-          print Term.color("✓ Removed from whitelist.", "green")
+          show Term.color("✓ Removed from whitelist.", "green")
         } else {
-          print Term.color("Invalid number.", "red")
+          show Term.color("Invalid number.", "red")
         }
-        print ""
+        show ""
       }
     } else if choice == "3" {
       running = false
     } else {
-      print "Invalid option."
-      print ""
+      show "Invalid option."
+      show ""
     }
   }
 }
 
 fn show_help() {
-  print Term.color("====================================================", "cyan")
-  print "    " Term.color("🧹 CLEAN-MY-OS: CLI Usage Guide", "magenta")
-  print Term.color("====================================================", "cyan")
-  print "Usage:"
-  print "  npm start                     [TUI] Run interactive menu"
-  print "  npm run clean                 [Clean] Run cleanup directly"
-  print "  npm run clean:dry             [Dry Run] Run cleanup in dry-run mode"
-  print "  npm run clean:force           [Force] Run cleanup without confirmation"
-  print "  npm run clean:verbose         [Verbose] Run cleanup with verbose logs"
-  print "  npm run clean:dry:verbose     [Dry Run + Verbose] Run cleanup in dry-run mode with verbose logs"
-  print "  npm run status                [Monitor] Run performance dashboard"
-  print "  npm run optimize              [Optimize] Run optimization suite"
-  print "  npm run optimize:dry          [Dry Run] Run optimization in dry-run mode"
-  print "  npm run optimize:verbose      [Verbose] Run optimization with verbose logs"
-  print "  npm run optimize:dry:verbose  [Dry Run + Verbose] Run optimization in dry-run mode with verbose logs"
-  print "  npm run analyze               [Analyze] Run disk usage analyzer"
-  print "  npm run uninstall             [Uninstall] Run application uninstaller"
-  print "  npm run purge                 [Purge] Run project build artifact purger"
-  print "  npm run help                  [Help] Show this help screen"
+  show Term.color("====================================================", "cyan")
+  show "    " Term.color("🧹 CLEAN-MY-OS: CLI Usage Guide", "magenta")
+  show Term.color("====================================================", "cyan")
+  show "Usage:"
+  show "  cleanmyos                               [TUI] Run interactive menu"
+  show "  cleanmyos clean                         [Clean] Run cleanup directly"
+  show "  cleanmyos clean --dry-run               [Dry Run] Run cleanup in dry-run mode"
+  show "  cleanmyos clean --force                 [Force] Run cleanup without confirmation"
+  show "  cleanmyos clean --verbose               [Verbose] Run cleanup with verbose logs"
+  show "  cleanmyos clean --dry-run --verbose     [Dry Run + Verbose] Run cleanup in dry-run mode with verbose logs"
+  show "  cleanmyos status                        [Monitor] Run performance dashboard"
+  show "  cleanmyos optimize                      [Optimize] Run optimization suite"
+  show "  cleanmyos optimize --dry-run            [Dry Run] Run optimization in dry-run mode"
+  show "  cleanmyos optimize --verbose            [Verbose] Run optimization with verbose logs"
+  show "  cleanmyos optimize --dry-run --verbose  [Dry Run + Verbose] Run optimization in dry-run mode with verbose logs"
+  show "  cleanmyos analyze                       [Analyze] Run disk usage analyzer"
+  show "  cleanmyos uninstall                     [Uninstall] Run application uninstaller"
+  show "  cleanmyos purge                         [Purge] Run project build artifact purger"
+  show "  cleanmyos --help                        [Help] Show this help screen"
 
-  print Term.color("====================================================", "cyan")
-  print ""
+  show Term.color("====================================================", "cyan")
+  show ""
 }
 
 fn interactive_menu() {
   get_home_dir()
   let running = true
   while running {
-    print Term.color("====================================================", "cyan")
-    print "    " Term.color("🧹 CLEAN-MY-OS: System Optimizer & Cleaner", "magenta")
-    print Term.color("====================================================", "cyan")
-    print "  " Term.color("1.", "blue") " 🔍 Scan & Clean (Deep Cache & Logs Cleanup)"
-    print "  " Term.color("2.", "blue") " 🚀 System Optimizer (Flush DNS, RAM, Services)"
-    print "  " Term.color("3.", "blue") " 📊 Real-time System Monitor (CPU, RAM, Disk)"
-    print "  " Term.color("4.", "blue") " 📂 Visual Disk Space Analyzer (Largest Files/Dirs)"
-    print "  " Term.color("5.", "blue") " 🗑️ Smart App Uninstaller (Leftover Cleaner)"
-    print "  " Term.color("6.", "blue") " 🚀 Purge Project Build Artifacts (node_modules, etc.)"
-    print "  " Term.color("7.", "blue") " ⚙️ Manage Whitelist"
-    print "  " Term.color("8.", "blue") " ❌ Exit"
-    print Term.color("----------------------------------------------------", "cyan")
+    show Term.color("====================================================", "cyan")
+    show "    " Term.color("🧹 CLEAN-MY-OS: System Optimizer & Cleaner", "magenta")
+    show Term.color("====================================================", "cyan")
+    show "  " Term.color("1.", "blue") " 🔍 Scan & Clean (Deep Cache & Logs Cleanup)"
+    show "  " Term.color("2.", "blue") " 🚀 System Optimizer (Flush DNS, RAM, Services)"
+    show "  " Term.color("3.", "blue") " 📊 Real-time System Monitor (CPU, RAM, Disk)"
+    show "  " Term.color("4.", "blue") " 📂 Visual Disk Space Analyzer (Largest Files/Dirs)"
+    show "  " Term.color("5.", "blue") " 🗑️ Smart App Uninstaller (Leftover Cleaner)"
+    show "  " Term.color("6.", "blue") " 🚀 Purge Project Build Artifacts (node_modules, etc.)"
+    show "  " Term.color("7.", "blue") " ⚙️ Manage Whitelist"
+    show "  " Term.color("8.", "blue") " ❌ Exit"
+    show Term.color("----------------------------------------------------", "cyan")
     
-    print "Select an option (1-8):"
+    show "Select an option (1-8):"
     let choice = input("")
-    print ""
+    show ""
     
     if choice == "1" {
       run_clean_flow(false, false, false)
@@ -1380,11 +1372,11 @@ fn interactive_menu() {
     } else if choice == "7" {
       run_whitelist_flow()
     } else if choice == "8" {
-      print Term.color("Goodbye! Keep your OS clean and fast.", "green")
+      show Term.color("Goodbye! Keep your OS clean and fast.", "green")
       running = false
     } else {
-      print Term.color("Invalid choice, please select 1-8.", "red")
-      print ""
+      show Term.color("Invalid choice, please select 1-8.", "red")
+      show ""
     }
   }
 }
@@ -1413,7 +1405,7 @@ while arg_idx < len(args) {
     mode = "uninstall"
   } else if a == "purge" {
     mode = "purge"
-  } else if a == "help" || a == "--help" || a == "-h" {
+  } else if a == "--help" {
     mode = "help"
   } else if a == "--dry-run" {
     dryRun = true
@@ -1421,7 +1413,7 @@ while arg_idx < len(args) {
     force = true
   } else if a == "--import-only" {
     importOnly = true
-  } else if a == "-v" || a == "--verbose" {
+  } else if a == "--verbose" {
     verbose = true
   }
   arg_idx = arg_idx + 1

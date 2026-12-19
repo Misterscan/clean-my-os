@@ -43,7 +43,7 @@ cleanmyos status
 
 ## 🚀 Commands
 
-We have simplified the commands to run the utility's specific modules directly through npm:
+We have simplified the commands to run the utility's specific modules directly through npm (if running locally via repository):
 
 ### 1. Interactive Dashboard (TUI)
 
@@ -92,6 +92,10 @@ npm run optimize --dry-run
 # Run active optimizations
 npm run optimize
 ```
+
+On Windows, the active optimizer requests Administrator approval for DNS and
+font cache operations. Review their results in the Administrator window and
+press Enter there to continue. Dry runs do not request elevation.
 
 ### 5. Disk Space Analyzer
 
